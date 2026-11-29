@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\ecommerce;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\paginaWeb\PaginasTiendaController;
 use App\Http\Resources\RespuestaApi;
 use App\Servicios\PaginaWeb\ArchivosPaginaWeb;
 use Illuminate\Database\QueryException;
@@ -147,6 +148,8 @@ class ProductoImagenes360Controller extends Controller
             $resultado = json_decode(DB::selectOne('SELECT inventarios.fn_producto_imagen_360_guardar(?::jsonb) AS r',
                 [json_encode($payload + ['auditoria' => $this->contextoAuditoriaForense($request)])])->r, true);
             $this->borrarArchivos($proId, $resultado['quitadas'] ?? []);
+            // Las secciones "Producto en 360°" de la tienda giran con estas fotos.
+            PaginasTiendaController::limpiarCache();
 
             return response()->json(RespuestaApi::returnResultado('success', 'Vista 360° guardada con éxito', ['pv3_id' => $resultado['pv3_id']]));
         } catch (QueryException $e) {
@@ -171,6 +174,7 @@ class ProductoImagenes360Controller extends Controller
                 'pv3_visible' => $request->boolean('pv3_visible'),
                 'auditoria' => $this->contextoAuditoriaForense($request),
             ])]);
+            PaginasTiendaController::limpiarCache();
 
             return response()->json(RespuestaApi::returnResultado('success',
                 $request->boolean('pv3_visible') ? 'La vista 360° se muestra' : 'La vista 360° quedó oculta', null));
@@ -187,6 +191,7 @@ class ProductoImagenes360Controller extends Controller
             $nombres = json_decode(DB::selectOne('SELECT inventarios.fn_producto_imagen_360_eliminar(?::jsonb) AS r',
                 [json_encode(['pro_id' => $id, 'auditoria' => $this->contextoAuditoriaForense($request)])])->r, true);
             $this->borrarArchivos($id, $nombres ?? []);
+            PaginasTiendaController::limpiarCache();
 
             return response()->json(RespuestaApi::returnResultado('success', 'Vista 360° quitada', null));
         } catch (QueryException $e) {

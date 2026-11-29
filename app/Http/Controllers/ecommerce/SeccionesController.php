@@ -73,6 +73,7 @@ class SeccionesController extends Controller
         'GRUPO_REQUERIDO' => 'elija primero el grupo de productos y después, de ese grupo, el producto.',
         'PRODUCTO_NO_EN_GRUPO' => 'el producto ya no está en el grupo elegido (puede que lo hayan quitado del grupo): elija otro.',
         'CONTENIDO_GRUPO_DISTINTO' => 'todos los productos de la lista tienen que ser del mismo grupo.',
+        'PRODUCTO_SIN_GIRO' => 'el producto no tiene vista 360° (o está oculta): súbala en Contenido de productos o elija otro.',
         'FECHAS_INVALIDAS' => 'tiene que ser después de "Sale desde".',
         'FECHAS_EVENTO_INVALIDAS' => 'tiene que ser después de "Empieza el evento".',
     ];

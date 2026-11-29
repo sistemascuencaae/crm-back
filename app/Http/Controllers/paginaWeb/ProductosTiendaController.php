@@ -251,6 +251,8 @@ class ProductosTiendaController extends Controller
                         'precio_anterior' => $p->precio_anterior !== null ? (float) $p->precio_anterior : null,
                         'es_moto'         => (bool) $p->es_moto,
                         'camino'          => json_decode($p->camino ?? '[]', true) ?? [],
+                        // Su vista 360° (si se muestra en la tienda): las fotos en su orden con el servidor; [] = sin botón 360°
+                        'vista_360'       => array_map(fn ($ruta) => url($ruta), json_decode($p->vista_360 ?? '[]', true) ?? []),
                         'cuotas'          => array_map(fn ($c) => ['plazo' => (int) $c->plazo, 'cuota' => (float) $c->cuota], $cuotas),
                         'marca'           => $p->mar_id === null ? null : [
                             'mar_id' => (int) $p->mar_id,
