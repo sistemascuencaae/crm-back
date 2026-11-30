@@ -55,6 +55,8 @@ class ProductoDetalleController extends Controller
         'COLOR_INVALIDO' => 'Uno de los colores no es válido. Use el formato #RRGGBB.',
         'TAMANO_TITULO_INVALIDO' => 'El tamaño del título debe estar entre 18 y 48 px.',
         'TAMANO_PRECIO_INVALIDO' => 'El tamaño del precio debe estar entre 24 y 60 px.',
+        'TAMANO_TEXTO_INVALIDO' => 'El tamaño de letra debe estar entre 10 y 24 px.',
+        'FUENTE_INVALIDA' => 'El tipo de letra no es una de las fuentes de la tienda.',
         'REDONDEO_INVALIDO' => 'El redondeo de las esquinas de los botones debe estar entre 0 y 24 px.',
         'DISPOSICION_INVALIDA' => 'Los botones van uno al lado del otro o uno debajo del otro.',
         'ORDEN_INVALIDO' => 'El orden enviado no coincide con lo que hay en el diseño. Recargue e intente de nuevo.',
@@ -105,6 +107,24 @@ class ProductoDetalleController extends Controller
         'dpb_secundario_hover_fondo',
         'dpb_secundario_hover_texto',
         'dpb_secundario_hover_borde',
+        // Estilo del texto del bloque (referencia, nombre, forma de pago, precio)
+        'dpb_negrita',
+        'dpb_cursiva',
+        'dpb_resaltado',
+        'dpb_fuente',
+        // Estilo del texto de cada botón
+        'dpb_principal_negrita',
+        'dpb_principal_cursiva',
+        'dpb_principal_mayusculas',
+        'dpb_principal_resaltado',
+        'dpb_principal_tamano',
+        'dpb_principal_fuente',
+        'dpb_secundario_negrita',
+        'dpb_secundario_cursiva',
+        'dpb_secundario_mayusculas',
+        'dpb_secundario_resaltado',
+        'dpb_secundario_tamano',
+        'dpb_secundario_fuente',
     ];
 
     private const CAMPOS_CINTA = [
@@ -245,7 +265,14 @@ class ProductoDetalleController extends Controller
             'dpb_tachado_visible' => 'nullable|boolean',
             'dpb_redondeo' => 'nullable|integer',
             'dpb_disposicion' => 'nullable|string|in:lado,debajo',
-        ] + array_fill_keys(['dpb_principal_texto', 'dpb_principal_borde', 'dpb_principal_hover_fondo', 'dpb_principal_hover_texto', 'dpb_principal_hover_borde', 'dpb_secundario_fondo', 'dpb_secundario_borde', 'dpb_secundario_hover_fondo', 'dpb_secundario_hover_texto', 'dpb_secundario_hover_borde'], $color));
+            'dpb_negrita' => 'nullable|boolean',
+            'dpb_cursiva' => 'nullable|boolean',
+            'dpb_resaltado' => $color,
+            'dpb_fuente' => 'nullable|string|max:40',
+        ] + array_fill_keys(['dpb_principal_texto', 'dpb_principal_borde', 'dpb_principal_hover_fondo', 'dpb_principal_hover_texto', 'dpb_principal_hover_borde', 'dpb_secundario_fondo', 'dpb_secundario_borde', 'dpb_secundario_hover_fondo', 'dpb_secundario_hover_texto', 'dpb_secundario_hover_borde', 'dpb_principal_resaltado', 'dpb_secundario_resaltado'], $color)
+          + array_fill_keys(['dpb_principal_negrita', 'dpb_principal_cursiva', 'dpb_principal_mayusculas', 'dpb_secundario_negrita', 'dpb_secundario_cursiva', 'dpb_secundario_mayusculas'], 'nullable|boolean')
+          + array_fill_keys(['dpb_principal_tamano', 'dpb_secundario_tamano'], 'nullable|integer')
+          + array_fill_keys(['dpb_principal_fuente', 'dpb_secundario_fuente'], 'nullable|string|max:40'));
 
         if ($validator->fails()) {
             return response()->json(RespuestaApi::returnResultado('error', 'Validación de datos', $validator->errors()));

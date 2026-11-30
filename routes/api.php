@@ -2350,6 +2350,7 @@ Route::group(["prefix" => "ecommerce", 'middleware' => ['jwt.auth', 'usuario.act
     Route::post('/ordenarCarpetasDocumentos', [DocumentosController::class, 'ordenarCarpetas']);
     Route::post('/subirDocumentoImagen', [DocumentosController::class, 'subirImagen']);
     Route::post('/subirDocumentoPdf', [DocumentosController::class, 'subirPdf']);
+    Route::post('/descartarDocumentoPdf', [DocumentosController::class, 'descartarPdf']);
     // Nuestras tiendas: sucursales y sus ciudades.
     Route::get('/listSucursales', [SucursalesController::class, 'listar']);
     Route::post('/crearSucursal', [SucursalesController::class, 'crear']);

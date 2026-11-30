@@ -16,7 +16,9 @@ use DOMNode;
  * - Se borran TODOS los atributos y se vuelven a poner solo los permitidos, con valores revisados:
  *     · style: se arma de nuevo con lo que se entiende (text-align, color, background-color, font-family de la lista,
  *       font-size en px). El style que llega nunca se copia tal cual.
- *     · <a href>: https://, mailto:, tel: o una ruta de la tienda (/garantia). Los https:// se abren en pestaña nueva.
+ *     · <a href>: https://, mailto:, tel: o una ruta de la tienda (/garantia). Se abre en otra pestaña solo si así se
+ *       eligió en el editor (target="_blank"); nunca los mailto: ni tel:.
+ *     · <h1>: pasa a <h2> (el título de la página ya es el H1 del documento: no puede haber dos).
  *     · <img>: solo imágenes subidas a los documentos (api/public/documentos/imagenes/<40>.<webp|jpg|png>), con alt,
  *       ancho (25/50/75/100 %) y posición (izquierda/centro/derecha) de una lista fija.
  *     · celdas: colspan / rowspan de 2 a 20 y color de fondo.
@@ -31,7 +33,7 @@ class LimpiadorDocumento
     public const FUENTES = ['Inter', 'Poppins', 'Barlow Condensed', 'Roboto', 'Montserrat', 'Open Sans'];
 
     private const PERMITIDAS = [
-        'p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'blockquote', 'ul', 'ol', 'li',
+        'p', 'br', 'hr', 'h2', 'h3', 'h4', 'blockquote', 'ul', 'ol', 'li',
         'strong', 'b', 'em', 'i', 'u', 's', 'sub', 'sup', 'span', 'mark', 'a', 'img',
         'table', 'thead', 'tbody', 'tr', 'th', 'td',
     ];
@@ -46,7 +48,6 @@ class LimpiadorDocumento
     // Qué estilos acepta cada etiqueta.
     private const ESTILOS = [
         'p'    => ['text-align'],
-        'h1'   => ['text-align'],
         'h2'   => ['text-align'],
         'h3'   => ['text-align'],
         'h4'   => ['text-align'],
@@ -114,6 +115,11 @@ class LimpiadorDocumento
                     continue;
                 }
 
+                if ($etiqueta === 'h1') {
+                    $hijo = $this->renombrar($hijo, 'h2');
+                    $etiqueta = 'h2';
+                }
+
                 $this->limpiarHijos($hijo);
 
                 if (!in_array($etiqueta, self::PERMITIDAS, true)) {
@@ -135,11 +141,26 @@ class LimpiadorDocumento
         }
     }
 
+    // La misma etiqueta con otro nombre (sus atributos y su contenido pasan a la nueva).
+    private function renombrar(DOMElement $el, string $nombre): DOMElement
+    {
+        $nuevo = $el->ownerDocument->createElement($nombre);
+        foreach ($el->attributes as $atributo) {
+            $nuevo->setAttribute($atributo->nodeName, $atributo->nodeValue);
+        }
+        while ($el->firstChild) {
+            $nuevo->appendChild($el->firstChild);
+        }
+        $el->parentNode->replaceChild($nuevo, $el);
+
+        return $nuevo;
+    }
+
     // Borra todos los atributos y vuelve a poner los permitidos. Devuelve 'ok', 'quitar' (dejar el texto) o 'borrar'.
     private function limpiarAtributos(DOMElement $el, string $etiqueta): string
     {
         $leidos = [];
-        foreach (['style', 'href', 'src', 'alt', 'colspan', 'rowspan', 'data-ancho', 'data-alinear', 'data-align'] as $a) {
+        foreach (['style', 'href', 'src', 'alt', 'colspan', 'rowspan', 'data-ancho', 'data-alinear', 'data-align', 'target'] as $a) {
             $leidos[$a] = trim($el->getAttribute($a));
         }
 
@@ -177,7 +198,7 @@ class LimpiadorDocumento
                 return 'quitar';
             }
             $el->setAttribute('href', $href);
-            if (stripos($href, 'https://') === 0) {
+            if (strtolower($leidos['target']) === '_blank' && !preg_match('#^(mailto|tel):#i', $href)) {
                 $el->setAttribute('target', '_blank');
                 $el->setAttribute('rel', 'noopener noreferrer');
             }
