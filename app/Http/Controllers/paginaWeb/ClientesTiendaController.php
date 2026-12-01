@@ -153,8 +153,12 @@ class ClientesTiendaController extends Controller
             }
 
             if (!Hash::check($contrasena, $cuenta->clw_contrasena)) {
-                // Cuenta el intento; si con este se bloquea, devuelve cuántos segundos dura el bloqueo (si no, null)
-                $segundos = DB::selectOne('SELECT extract(epoch from (h - now())) AS segundos FROM ecommerce.fn_cliente_web_ingreso_fallido(?) h', [$cuenta->clw_id])->segundos;
+                // Cuenta el intento; si con este se bloquea, devuelve cuántos segundos dura el bloqueo (si no, null).
+                // El bloqueo queda en la auditoría, hecho por el propio cliente (con su IP).
+                $segundos = DB::selectOne('SELECT extract(epoch from (h - now())) AS segundos FROM ecommerce.fn_cliente_web_ingreso_fallido(?, ?::jsonb) h', [
+                    $cuenta->clw_id,
+                    json_encode($this->auditoria($request, $this->perfilCliente($cuenta->clw_id))),
+                ])->segundos;
                 $segundos = $segundos === null ? null : (float) $segundos;
 
                 return $segundos !== null ? $this->bloqueada($segundos) : $this->errorCliente('CREDENCIALES_INVALIDAS');
