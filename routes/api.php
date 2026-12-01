@@ -2090,6 +2090,13 @@ Route::group(["prefix" => "ventas", 'middleware' => ['jwt.auth', 'usuario.activo
     Route::get('/cmargenAuditoria', [CmargenController::class, 'cmargenAuditoria']);
     // 11-nov-2026 (Fase 2): el ojito de Región de Margen y Aporte (RegionController).
     Route::get('/listPuntosVentaRegion/{reg_id}', [RegionController::class, 'listPuntosVentaRegion']);
+    // 30-nov-2026 (pedido del usuario): Cotizador > Regiones (menú REGIONES): las regiones con sus puntos de venta, crear y cambiar
+    // regiones, el Guardar de los puntos de venta que cambian de región y la auditoría de una región (RegionController).
+    Route::get('/listRegion', [RegionController::class, 'listRegion']);
+    Route::post('/addRegion', [RegionController::class, 'addRegion']);
+    Route::post('/editRegion/{reg_id}', [RegionController::class, 'editRegion']);
+    Route::post('/guardarPuntosVentaRegion', [RegionController::class, 'guardarPuntosVentaRegion']);
+    Route::get('/regionAuditoria', [RegionController::class, 'regionAuditoria']);
     // 11-nov-2026 (Fase 3): Aportes (V01, pestaña 2) al estándar: CaporteController, un endpoint por método.
     Route::get('/listCaporte', [CaporteController::class, 'listCaporte']);
     Route::get('/listCombosCaporte', [CaporteController::class, 'listCombosCaporte']);
