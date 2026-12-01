@@ -2299,6 +2299,7 @@ Route::group(["prefix" => "ecommerce", 'middleware' => ['jwt.auth', 'usuario.act
     Route::post('/restaurarGrupoProductos/{id}', [GrupoProductosController::class, 'restaurar'])->whereNumber('id');
     Route::get('/papeleraGrupoProductos', [GrupoProductosController::class, 'papelera']);
     Route::get('/grupoProductosAuditoria', [GrupoProductosController::class, 'auditoria']);
+    Route::get('/grupoProductosUsos/{id}', [GrupoProductosController::class, 'usos'])->whereNumber('id');
     // Páginas de la tienda (el cuerpo) y sus secciones (plantillas con valores).
     Route::get('/listPaginas', [PaginasController::class, 'listar']);
     Route::get('/pagina/{id}', [PaginasController::class, 'ver'])->whereNumber('id');

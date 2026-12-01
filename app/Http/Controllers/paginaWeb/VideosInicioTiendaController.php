@@ -34,7 +34,8 @@ class VideosInicioTiendaController extends Controller
         return $nombre ? url('api/public/videos-inicio/videos/' . $nombre) : null;
     }
 
-    // GET public/videos-inicio/hoy -> {id, nombre, video} o null si hoy no sale ninguno.
+    // GET public/videos-inicio/hoy -> {id, nombre, video, video_movil} o null si hoy no sale ninguno. video_movil null = el
+    // celular usa el horizontal.
     public function hoy()
     {
         try {
@@ -46,6 +47,7 @@ class VideosInicioTiendaController extends Controller
                     'id' => (int) $v->vin_id,
                     'nombre' => $v->vin_nombre,
                     'video' => self::urlVideo($v->vin_video),
+                    'video_movil' => self::urlVideo($v->vin_video_movil ?? null),
                 ] : false;
             });
 

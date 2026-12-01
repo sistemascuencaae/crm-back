@@ -23,7 +23,7 @@ class ConfiguracionTiendaController extends Controller
         Cache::forget(self::CACHE_TIENDA);
     }
 
-    // GET public/configuracion/tienda -> {whatsapp_numero, cookies_ruta}.
+    // GET public/configuracion/tienda -> {whatsapp_numero, cookies_ruta, textos: {cookies_titulo, cookies_texto}}.
     // whatsapp_numero null = sin botones de WhatsApp; cookies_ruta null = "Más información" lleva a /documentos;
     public function tienda()
     {
@@ -34,6 +34,8 @@ class ConfiguracionTiendaController extends Controller
                 return [
                     'whatsapp_numero' => $c->whatsapp_numero ?? null,
                     'cookies_ruta' => $c->cookies_ruta ?? null,
+                    // Los textos editables del aviso de cookies (null = los de la tienda).
+                    'textos' => isset($c->textos) ? json_decode($c->textos) : null,
                 ];
             });
 

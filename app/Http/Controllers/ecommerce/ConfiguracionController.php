@@ -26,6 +26,7 @@ class ConfiguracionController extends Controller
         'CONFIG_WHATSAPP_ECUADOR' => 'Un número de Ecuador debe ser un celular: 593 seguido de 9 dígitos que empiezan con 9 (por ejemplo 593991234567).',
         'DESTINO_INVALIDO' => 'El enlace de "Más información" no es válido: elíjalo de la lista (las direcciones web empiezan con https://).',
         'DESTINO_NO_EXISTE' => 'El enlace de "Más información" ya no existe o está en la papelera: elija otro.',
+        'CONFIG_COOKIES_NO_DISPONIBLE' => 'Ese enlace no abre nada en la tienda hoy (por ejemplo, un documento inactivo): elija otro o actívelo primero.',
         'CARPETA_NO_PRINCIPAL' => 'En "Más información" solo se pueden enlazar carpetas de primer nivel.',
     ];
 
@@ -38,6 +39,14 @@ class ConfiguracionController extends Controller
     private const CAMPOS_PAYLOAD = [
         'cfg_whatsapp_numero',
         'cfg_cookies_destino',
+        ...self::CAMPOS_TEXTO,
+    ];
+
+    // Los textos editables del aviso de cookies: obligatorios; el largo de cada uno lo revisa la base
+    // (ecommerce.fn_configuracion_tienda_textos).
+    private const CAMPOS_TEXTO = [
+        'cfg_cookies_titulo',
+        'cfg_cookies_texto',
     ];
 
     public function __construct()
@@ -63,10 +72,14 @@ class ConfiguracionController extends Controller
         if (is_int($request->input('cfg_whatsapp_numero'))) {
             $request->merge(['cfg_whatsapp_numero' => (string) $request->input('cfg_whatsapp_numero')]);
         }
-        $validator = Validator::make($request->all(), [
+        $reglas = [
             'cfg_whatsapp_numero' => 'nullable|string|max:30',
             'cfg_cookies_destino' => 'nullable|array',
-        ], self::MENSAJES_FORMULARIO);
+        ];
+        foreach (self::CAMPOS_TEXTO as $campo) {
+            $reglas[$campo] = 'sometimes|nullable|string|max:1000';
+        }
+        $validator = Validator::make($request->all(), $reglas, self::MENSAJES_FORMULARIO + ['max' => 'Un texto es demasiado largo.', 'string' => 'Un texto no es válido.']);
         if ($validator->fails()) {
             return response()->json(RespuestaApi::returnResultado('error', 'Datos inválidos: ' . $validator->errors()->first(), $validator->errors()));
         }
@@ -120,6 +133,14 @@ class ConfiguracionController extends Controller
     private function errorTraducido(QueryException $e, string $porDefecto)
     {
         $texto = $e->errorInfo[2] ?? $e->getMessage();
+
+        // Textos: CONFIG_TEXTO_VACIO:<nombre> y CONFIG_TEXTO_LARGO:<nombre>:<máximo> (la base dice cuál).
+        if (preg_match('/CONFIG_TEXTO_VACIO:([^\r\n:]+)/u', $texto, $m)) {
+            return response()->json(RespuestaApi::returnResultado('error', '"' . trim($m[1]) . '" no puede quedar vacío.', null));
+        }
+        if (preg_match('/CONFIG_TEXTO_LARGO:([^\r\n:]+):(\d+)/u', $texto, $m)) {
+            return response()->json(RespuestaApi::returnResultado('error', trim($m[1]) . ': hasta ' . $m[2] . ' caracteres.', null));
+        }
 
         foreach (self::MENSAJES_ERROR as $codigo => $mensaje) {
             if (preg_match('/\b' . preg_quote($codigo, '/') . '\b/', $texto)) {
