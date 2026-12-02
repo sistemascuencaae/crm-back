@@ -38,7 +38,7 @@ class FooterController extends Controller
         'NOMBRE_LARGO' => 'El nombre no puede tener más de 60 caracteres.',
         'FOOTER_DUPLICADO' => 'Ya existe un footer con ese nombre.',
         'DESCRIPCION_LARGA' => 'La descripción no puede tener más de 250 caracteres.',
-        'FUENTE_INVALIDA' => 'La tipografía seleccionada no es válida.',
+        'FUENTE_INVALIDA' => 'El tipo de letra seleccionado no es una de las fuentes de la tienda.',
         'DERECHOS_LARGO' => 'El texto de derechos reservados no puede tener más de 200 caracteres.',
         'VALOR_INVALIDO' => 'Uno de los campos Sí/No tiene un valor no válido.',
         'PREDETERMINADO_INACTIVO' => 'El footer predeterminado no puede estar inactivo.',
@@ -73,9 +73,9 @@ class FooterController extends Controller
         'REQUIERE_TEXTO' => 'El texto no puede quedar vacío.',
         'TEXTO_LARGO' => 'El texto es demasiado largo (enlaces: 60 caracteres; párrafos: 500).',
         'TAMANO_INVALIDO' => 'El tamaño de letra debe estar entre 8 y 48 px.',
+        'FORMATO_INVALIDO' => 'El formato del texto no es válido (hasta 5 partes con formato): vuelva a marcarlo.',
         'ANCHO_INVALIDO' => 'El ancho de la imagen debe estar entre 40 y 400 px.',
         'ALTO_INVALIDO' => 'El alto de los íconos debe estar entre 16 y 80 px.',
-        'ENLACE_REQUIERE_FECHAS' => 'Si el enlace es temporal necesita fecha de inicio y de fin; si no, deje las dos vacías.',
         'DESTINO_INVALIDO' => 'El destino no es válido: elíjalo de la lista (las direcciones web empiezan con https://).',
         'DESTINO_NO_EXISTE' => 'El destino ya no existe o está en la papelera: elija otro.',
         'CARPETA_NO_PRINCIPAL' => 'Solo se pueden enlazar carpetas de primer nivel.',
@@ -104,27 +104,28 @@ class FooterController extends Controller
         'foo_activo',
         'foo_fuente',
         'foo_fondo',
-        'foo_color_titulo',
         'foo_color_texto',
-        'foo_color_enlace',
-        'foo_color_efecto',
         'foo_derechos_visible',
         'foo_derechos_texto',
         'foo_derechos_fondo',
         'foo_derechos_color',
+        'foo_derechos_formato',
+        'foo_derechos_tamano',
+        'foo_derechos_fuente',
     ];
 
     private const CAMPOS_COLUMNA = [
         'fco_id', 
         'fco_titulo', 
         'fco_ancho', 
-        'fco_visible'
+        'fco_visible',
+        // Formato por partes del título, su tamaño y su tipo de letra
+        'fco_formato', 'fco_tamano', 'fco_fuente',
     ];
 
     private const CAMPOS_ELEMENTO = [
         'fel_id', 'fco_id', 'fel_padre_id', 'fel_tipo', 'fel_activo',
-        'fel_texto', 'fel_negrita', 'fel_cursiva', 'fel_mayusculas', 'fel_color', 'fel_tamano',
-        'fel_destino', 'fel_nueva_pestana', 'fel_icono', 'fel_vigente_desde', 'fel_vigente_hasta', 'fel_color_icono',
+        'fel_texto', 'fel_formato', 'fel_tamano', 'fel_fuente', 'fel_destino', 'fel_nueva_pestana', 'fel_icono', 'fel_color_icono',
         'fel_imagen', 'fel_imagen_alt', 'fel_ancho',
         'fel_iconos_tipo', 'fel_forma', 'fel_color_fondo_icono', 'fel_color_contorno', 'fel_alto',
         'iconos',
@@ -225,6 +226,9 @@ class FooterController extends Controller
             'fco_titulo' => 'nullable|string|max:60',
             'fco_ancho' => 'sometimes|string|in:angosta,normal,ancha',
             'fco_visible' => 'sometimes|boolean',
+            'fco_formato' => 'nullable|array|max:5',
+            'fco_tamano' => 'nullable|integer',
+            'fco_fuente' => 'nullable|string|max:40',
         ]);
 
         if ($validator->fails()) {
@@ -278,14 +282,11 @@ class FooterController extends Controller
             'fel_tipo' => 'nullable|string|in:enlace,imagen,parrafo,iconos',
             'fel_activo' => 'sometimes|boolean',
             'fel_texto' => 'nullable|string|max:500',
-            'fel_negrita' => 'sometimes|boolean',
-            'fel_cursiva' => 'sometimes|boolean',
-            'fel_mayusculas' => 'sometimes|boolean',
+            'fel_formato' => 'nullable|array|max:5',
             'fel_tamano' => 'nullable|integer',
+            'fel_fuente' => 'nullable|string|max:40',
             'fel_destino' => 'nullable|array',
             'fel_nueva_pestana' => 'sometimes|boolean',
-            'fel_vigente_desde' => 'nullable|date',
-            'fel_vigente_hasta' => 'nullable|date',
             'fel_imagen' => 'nullable|string|max:500',
             'fel_imagen_alt' => 'nullable|string|max:120',
             'fel_ancho' => 'nullable|integer',
@@ -493,14 +494,14 @@ class FooterController extends Controller
             'foo_activo' => "$si|boolean",
             'foo_fuente' => "$si|string|max:30",
             'foo_fondo' => $color,
-            'foo_color_titulo' => $color,
             'foo_color_texto' => $color,
-            'foo_color_enlace' => $color,
-            'foo_color_efecto' => $color,
             'foo_derechos_visible' => "$si|boolean",
             'foo_derechos_texto' => 'nullable|string|max:200',
             'foo_derechos_fondo' => $color,
             'foo_derechos_color' => $color,
+            'foo_derechos_formato' => 'nullable|array|max:5',
+            'foo_derechos_tamano' => 'nullable|integer',
+            'foo_derechos_fuente' => 'nullable|string|max:40',
         ];
     }
 

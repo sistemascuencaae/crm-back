@@ -73,6 +73,7 @@ class SeccionesController extends Controller
         'GRUPO_REQUERIDO' => 'elija primero el grupo de productos y después, de ese grupo, el producto.',
         'PRODUCTO_NO_EN_GRUPO' => 'el producto ya no está en el grupo elegido (puede que lo hayan quitado del grupo): elija otro.',
         'CONTENIDO_GRUPO_DISTINTO' => 'todos los productos de la lista tienen que ser del mismo grupo.',
+        'PRODUCTO_SIN_GIRO' => 'el producto no tiene vista 360° (o está oculta): súbala en Contenido de productos o elija otro.',
         'FECHAS_INVALIDAS' => 'tiene que ser después de "Sale desde".',
         'FECHAS_EVENTO_INVALIDAS' => 'tiene que ser después de "Empieza el evento".',
     ];
@@ -336,18 +337,19 @@ class SeccionesController extends Controller
 
     // Tarjetas REALES de productos para la vista previa del CRM (foto, marca, precio, precio anterior): las de un grupo
     // (en su orden) o las de unos productos. Regla de los grupos de productos: salen los activos con stock
-    // (ecommerce.fn_producto_tienda_tarjetas, ver tarjetasDe).
-    // GET ?gpr_id=  o  ?pro_ids=1,2,3
+    // (ecommerce.fn_producto_tienda_tarjetas, ver tarjetasDe). Un grupo inactivo no muestra nada, como en la tienda.
+    // GET ?gpr_id=  o  ?pro_ids=1,2,3&lista_gpr_id= (el grupo de donde se eligieron esos productos)
     public function productos(Request $request)
     {
         try {
             $gprId = (int) $request->query('gpr_id', 0);
             $proIds = array_values(array_filter(array_map('intval', explode(',', (string) $request->query('pro_ids', ''))), fn ($id) => $id > 0));
+            $listaGprId = (int) $request->query('lista_gpr_id', 0);
 
             // Todas: los afiches no tienen límite. La base elige y ordena (ecommerce.fn_seccion_vista_previa_tarjetas)
             $filas = DB::select(
-                'SELECT * FROM ecommerce.fn_seccion_vista_previa_tarjetas(?, ?::integer[])',
-                [$gprId, $this->arreglo($proIds)]
+                'SELECT * FROM ecommerce.fn_seccion_vista_previa_tarjetas(?, ?::integer[], ?)',
+                [$gprId, $this->arreglo($proIds), $listaGprId ?: null]
             );
 
             return response()->json(RespuestaApi::returnResultado('success', 'Productos de la vista previa', [

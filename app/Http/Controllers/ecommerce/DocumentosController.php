@@ -44,13 +44,14 @@ class DocumentosController extends Controller
         'PDF_INVALIDO' => 'El PDF no es válido: súbalo de nuevo.',
         'ETIQUETA_PDF_LARGA' => 'El texto del botón del PDF no puede tener más de 40 caracteres.',
         'VALOR_INVALIDO' => 'El valor de "Activo" no es válido.',
+        'DOCUMENTO_SIN_CONTENIDO' => 'Para dejarlo activo, escriba el contenido o suba un PDF (si no, en la tienda sale una hoja en blanco).',
         'DOCUMENTO_NO_EXISTE' => 'El documento no existe o está en la papelera.',
         'DOCUMENTO_NO_EN_PAPELERA' => 'El documento no está en la papelera (puede que otro usuario ya lo restauró).',
         'PAPELERA_DOCUMENTO_ACTIVO' => 'No se puede eliminar porque está activo: inactívelo primero.',
         'REQUIERE_DOCUMENTOS' => 'Envíe el nuevo orden de los documentos.',
         'DOCUMENTOS_NO_COINCIDEN' => 'Los documentos de la carpeta cambiaron mientras trabajaba (se agregó, movió o eliminó uno). Vuelva a cargarla.',
         'REQUIERE_NOMBRE_CARPETA' => 'Debe ingresar el nombre de la carpeta.',
-        'NOMBRE_CARPETA_LARGO' => 'El nombre de la carpeta no puede tener más de 80 caracteres.',
+        'NOMBRE_CARPETA_LARGO' => 'El nombre de la carpeta no puede tener más de 150 caracteres.',
         'CARPETA_DUPLICADA' => 'Ya existe una carpeta con ese nombre en el mismo lugar.',
         'CARPETA_PADRE_NO_EXISTE' => 'La carpeta donde quiere ponerla no existe o está en la papelera.',
         'CARPETA_CICLO' => 'No se puede mover una carpeta dentro de sí misma ni de una de sus subcarpetas.',
@@ -65,7 +66,7 @@ class DocumentosController extends Controller
         // Enlaces: lo que se usa como destino (header, footer o sección) no se borra ni deja de ser de primer nivel.
         'DOCUMENTO_ENLAZADO' => 'No se puede eliminar porque es el destino de un enlace: cámbielo primero.',
         'CARPETA_ENLAZADA' => 'No se puede porque la carpeta es el destino de un enlace (solo se enlazan carpetas de primer nivel): cámbielo primero.',
-        'CARPETA_DIRECCION_INVALIDA' => 'La dirección de la carpeta solo puede tener letras minúsculas, números y guiones (hasta 60). Ejemplo: proteccion-de-datos.',
+        'CARPETA_DIRECCION_INVALIDA' => 'La dirección de la carpeta solo puede tener letras minúsculas, números y guiones (hasta 80). Ejemplo: proteccion-de-datos.',
         'CARPETA_DIRECCION_DUPLICADA' => 'Ya hay otra carpeta con esa dirección.',
         'ux_documentos_carpetas_ruta' => 'Ya hay otra carpeta con esa dirección.',
     ];
@@ -82,7 +83,8 @@ class DocumentosController extends Controller
         'dca_id.integer' => 'La carpeta no es válida.',
         'doc_activo.boolean' => 'El valor de "Activo" no es válido.',
         'dca_nombre.required' => 'Debe ingresar el nombre de la carpeta.',
-        'dca_nombre.max' => 'El nombre de la carpeta no puede tener más de 80 caracteres.',
+        'dca_nombre.max' => 'El nombre de la carpeta no puede tener más de 150 caracteres.',
+        'dca_ruta.max' => 'La dirección de la carpeta no puede tener más de 80 caracteres.',
         'dca_padre_id.integer' => 'La carpeta donde quiere ponerla no es válida.',
         'documentos.required' => 'Envíe el nuevo orden de los documentos.',
         'documentos.array' => 'El orden de los documentos no es válido.',
@@ -180,7 +182,11 @@ class DocumentosController extends Controller
 
         try {
             $payload = $this->payload($request) + ['doc_id' => $id];
+            $pdfAnterior = DB::selectOne('SELECT doc_pdf FROM ecommerce.documentos WHERE doc_id = ?', [$id])->doc_pdf ?? null;
             $resultado = DB::selectOne('SELECT ecommerce.fn_documento_edit(?::jsonb) AS doc_id', [json_encode($payload + ['auditoria' => $this->contextoAuditoriaForense($request)])]);
+            if ($pdfAnterior && array_key_exists('doc_pdf', $payload) && $payload['doc_pdf'] !== $pdfAnterior) {
+                $this->borrarPdfSinUso($pdfAnterior);
+            }
 
             return response()->json(RespuestaApi::returnResultado('success', 'Documento guardado con éxito', ['doc_id' => $resultado->doc_id]));
         } catch (QueryException $e) {
@@ -338,7 +344,7 @@ class DocumentosController extends Controller
     // de una carpeta de primer nivel (vacía = se arma con el nombre).
     public function crearCarpeta(Request $request)
     {
-        $validator = Validator::make($request->all(), ['dca_nombre' => 'required|string|max:80', 'dca_padre_id' => 'nullable|integer|min:1', 'dca_ruta' => 'nullable|string|max:60'], self::MENSAJES_FORMULARIO);
+        $validator = Validator::make($request->all(), ['dca_nombre' => 'required|string|max:150', 'dca_padre_id' => 'nullable|integer|min:1', 'dca_ruta' => 'nullable|string|max:80'], self::MENSAJES_FORMULARIO);
         if ($validator->fails()) {
             return response()->json(RespuestaApi::returnResultado('error', 'Datos inválidos: ' . $validator->errors()->first(), $validator->errors()));
         }
@@ -356,7 +362,7 @@ class DocumentosController extends Controller
     // nivel). Una carpeta enlazada no se mete en otra.
     public function editarCarpeta(Request $request, int $id)
     {
-        $validator = Validator::make($request->all(), ['dca_nombre' => 'required|string|max:80', 'dca_padre_id' => 'sometimes|nullable|integer|min:1', 'dca_ruta' => 'sometimes|nullable|string|max:60'], self::MENSAJES_FORMULARIO);
+        $validator = Validator::make($request->all(), ['dca_nombre' => 'required|string|max:150', 'dca_padre_id' => 'sometimes|nullable|integer|min:1', 'dca_ruta' => 'sometimes|nullable|string|max:80'], self::MENSAJES_FORMULARIO);
         if ($validator->fails()) {
             return response()->json(RespuestaApi::returnResultado('error', 'Datos inválidos: ' . $validator->errors()->first(), $validator->errors()));
         }
@@ -377,9 +383,9 @@ class DocumentosController extends Controller
     public function clonarCarpeta(Request $request, int $id)
     {
         $validator = Validator::make($request->all(), [
-            'dca_nombre' => 'required|string|max:80',
+            'dca_nombre' => 'required|string|max:150',
             'dca_padre_id' => 'sometimes|nullable|integer|min:1',
-            'dca_ruta' => 'nullable|string|max:60',
+            'dca_ruta' => 'nullable|string|max:80',
             'documentos' => 'sometimes|array',
             'documentos.*' => 'integer|min:1',
         ], self::MENSAJES_FORMULARIO);
@@ -494,7 +500,33 @@ class DocumentosController extends Controller
         ]));
     }
 
+    // Un PDF subido que no se llegó a guardar (se quitó o se cambió por otro, o se cerró el editor sin guardar): se borra
+    // si ningún documento lo usa. Body: { nombre }
+    public function descartarPdf(Request $request)
+    {
+        $nombre = (string) $request->input('nombre', '');
+        if (!preg_match('/^[A-Za-z0-9]{40}\.pdf$/', $nombre)) {
+            return response()->json(RespuestaApi::returnResultado('error', 'El PDF no es válido.', null));
+        }
+        $this->borrarPdfSinUso($nombre);
+
+        return response()->json(RespuestaApi::returnResultado('success', 'PDF descartado', null));
+    }
+
     // ================= Ayudas =================
+
+    // Borra el archivo de un PDF si ningún documento (tampoco de la papelera) lo usa: una copia comparte el PDF con su
+    // original. La base decide (ecommerce.fn_documento_pdf_en_uso).
+    private function borrarPdfSinUso(string $nombre): void
+    {
+        try {
+            if (!DB::selectOne('SELECT ecommerce.fn_documento_pdf_en_uso(?) AS en_uso', [$nombre])->en_uso) {
+                ArchivosPaginaWeb::borrarRuta(self::CARPETA_PDF . '/' . $nombre);
+            }
+        } catch (\Throwable $th) {
+            // Si no se pudo, el archivo queda (no afecta al documento).
+        }
+    }
 
     private function reglas(bool $editar): array
     {

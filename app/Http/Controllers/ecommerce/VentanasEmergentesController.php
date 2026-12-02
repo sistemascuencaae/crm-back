@@ -35,11 +35,12 @@ class VentanasEmergentesController extends Controller
         'VENTANA_PREDETERMINADA_OCUPADA' => 'Ya hay otra publicidad predeterminada: quítele la marca antes de restaurar esta.',
         'ux_ventanas_emergentes_predeterminada' => 'Ya hay otra publicidad predeterminada.',
         'VENTANA_ACTIVO_INVALIDO' => 'El valor de "Activa" no es válido.',
-        'VENTANA_FECHA_DESDE_REQUERIDA' => 'Debe ingresar la fecha desde.',
-        'VENTANA_FECHA_HASTA_REQUERIDA' => 'Debe ingresar la fecha hasta.',
-        'VENTANA_FECHA_DESDE_INVALIDA' => 'La fecha desde no es válida.',
-        'VENTANA_FECHA_HASTA_INVALIDA' => 'La fecha hasta no es válida.',
-        'VENTANA_FECHAS_INVERTIDAS' => 'La fecha hasta no puede ser anterior a la fecha desde.',
+        'VENTANA_FECHA_DESDE_REQUERIDA' => 'Elija la fecha de inicio (una publicidad activa lleva sus fechas).',
+        'VENTANA_FECHA_HASTA_REQUERIDA' => 'Elija la fecha de fin (una publicidad activa lleva sus fechas).',
+        'VENTANA_FECHA_DESDE_INVALIDA' => 'La fecha de inicio no es válida.',
+        'VENTANA_FECHA_HASTA_INVALIDA' => 'La fecha de fin no es válida.',
+        'VENTANA_FECHAS_INVERTIDAS' => 'La fecha de fin no puede ser anterior a la de inicio.',
+        'PAPELERA_VENTANA_ACTIVA' => 'No se puede eliminar porque está activa: inactívela primero (a la predeterminada, quítele la marca).',
         'VENTANA_FECHAS_CRUZADAS' => 'Esas fechas se cruzan con otra publicidad activa: la tienda no sabría cuál mostrar.',
         'VENTANA_NO_EXISTE' => 'La publicidad no existe o está en la papelera.',
         'VENTANA_NO_EN_PAPELERA' => 'La publicidad no está en la papelera (puede que otro usuario ya la restauró).',
@@ -157,8 +158,10 @@ class VentanasEmergentesController extends Controller
             $resultado = DB::selectOne('SELECT ecommerce.fn_ventana_emergente_edit(?::jsonb) AS ven_id', [json_encode($payload + ['auditoria' => $this->contextoAuditoriaForense($request)])]);
             VentanasEmergentesTiendaController::limpiarCache();
 
+            // La imagen anterior se borra solo si ninguna otra publicidad la usa (un clon comparte la imagen).
             $imagenAnterior = $antes['ven_imagen'] ?? null;
-            if ($imagenAnterior && $request->filled('ven_imagen') && $request->input('ven_imagen') !== $imagenAnterior) {
+            if ($imagenAnterior && $request->filled('ven_imagen') && $request->input('ven_imagen') !== $imagenAnterior
+                && !DB::selectOne('SELECT ecommerce.fn_ventana_emergente_imagen_en_uso(?) AS u', [$imagenAnterior])->u) {
                 ArchivosPaginaWeb::borrarRuta(VentanasEmergentesTiendaController::CARPETA . '/' . basename($imagenAnterior));
             }
 
@@ -173,9 +176,24 @@ class VentanasEmergentesController extends Controller
         return $this->accion('fn_ventana_emergente_papelera', ['ven_id' => $id], $request, 'Publicidad de inicio enviada a la papelera', 'Error al eliminar la publicidad de inicio');
     }
 
+    // Si estaba activa y sus fechas chocan con otra activa, la base la restaura inactiva: se avisa.
     public function restaurar(Request $request, int $id)
     {
-        return $this->accion('fn_ventana_emergente_restaurar', ['ven_id' => $id], $request, 'Publicidad de inicio restaurada con éxito', 'Error al restaurar la publicidad de inicio');
+        $antes = $this->activa($id);
+        $respuesta = $this->accion('fn_ventana_emergente_restaurar', ['ven_id' => $id], $request, 'Publicidad de inicio restaurada con éxito', 'Error al restaurar la publicidad de inicio');
+        if ($antes && ($respuesta->getData()->status ?? '') === 'success' && !$this->activa($id)) {
+            return response()->json(RespuestaApi::returnResultado('success', 'Publicidad restaurada como INACTIVA: sus fechas se cruzan con otra publicidad activa. Cambie las fechas para activarla.', ['ven_id' => $id]));
+        }
+
+        return $respuesta;
+    }
+
+    // Si la publicidad está activa (también en la papelera).
+    private function activa(int $id): bool
+    {
+        $v = json_decode(DB::selectOne('SELECT ecommerce.fn_ventana_emergente_buscar(?) AS v', [$id])->v ?? 'null', true);
+
+        return (bool) ($v['ven_activo'] ?? false);
     }
 
     // Ventanas en la papelera -> ecommerce.fn_ventana_emergente_papelera_paginacion.
@@ -277,6 +295,11 @@ class VentanasEmergentesController extends Controller
 
         foreach (self::MENSAJES_ERROR as $codigo => $mensaje) {
             if (preg_match('/\b' . preg_quote($codigo, '/') . '\b/', $texto)) {
+                // Fechas cruzadas: la base manda en el DETAIL con cuál ("Nombre" (dd/mm/aaaa al dd/mm/aaaa)).
+                if (str_ends_with($codigo, '_FECHAS_CRUZADAS') && preg_match('/DETAIL:\s*(.+)/', $texto, $m)) {
+                    $mensaje .= ' Choca con: ' . trim($m[1]) . '.';
+                }
+
                 return response()->json(RespuestaApi::returnResultado('error', $mensaje, null));
             }
         }

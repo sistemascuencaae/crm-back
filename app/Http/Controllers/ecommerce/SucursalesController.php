@@ -30,17 +30,17 @@ class SucursalesController extends Controller
         'CIUDAD_ACTIVO_INVALIDO' => 'El valor de "Activa" no es válido.',
         'CIUDAD_NO_EXISTE' => 'La ciudad no existe o está en la papelera.',
         'CIUDAD_NO_EN_PAPELERA' => 'La ciudad no está en la papelera (puede que otro usuario ya la restauró).',
-        'CIUDAD_CON_SUCURSALES' => 'La ciudad tiene sucursales: muévalas a otra ciudad o elimínelas antes.',
-        'CIUDAD_EN_PAPELERA' => 'La ciudad de esta sucursal está en la papelera: restaure primero la ciudad.',
+        'CIUDAD_CON_SUCURSALES' => 'La ciudad tiene tiendas: muévalas a otra ciudad o elimínelas antes.',
+        'CIUDAD_EN_PAPELERA' => 'La ciudad de esta tienda está en la papelera: restaure primero la ciudad.',
         'REQUIERE_CIUDADES' => 'Envíe el nuevo orden de las ciudades.',
         'CIUDADES_NO_COINCIDEN' => 'Las ciudades cambiaron mientras las ordenaba. Vuelva a cargarlas.',
         // Sucursales
-        'SUCURSAL_CIUDAD_REQUERIDA' => 'Seleccione la ciudad de la sucursal.',
+        'SUCURSAL_CIUDAD_REQUERIDA' => 'Seleccione la ciudad de la tienda.',
         'SUCURSAL_CIUDAD_NO_EXISTE' => 'La ciudad seleccionada no existe o está en la papelera.',
-        'SUCURSAL_NOMBRE_REQUERIDO' => 'Debe ingresar el nombre de la sucursal.',
-        'SUCURSAL_NOMBRE_LARGO' => 'El nombre de la sucursal no puede tener más de 100 caracteres.',
-        'SUCURSAL_DUPLICADA' => 'Ya existe una sucursal con ese nombre en esa ciudad (si está restaurando, cambie primero el nombre de la otra).',
-        'ux_sucursales_nombre' => 'Ya existe una sucursal con ese nombre en esa ciudad.',
+        'SUCURSAL_NOMBRE_REQUERIDO' => 'Debe ingresar el nombre de la tienda.',
+        'SUCURSAL_NOMBRE_LARGO' => 'El nombre de la tienda no puede tener más de 100 caracteres.',
+        'SUCURSAL_DUPLICADA' => 'Ya existe una tienda con ese nombre en esa ciudad (si está restaurando, cambie primero el nombre de la otra).',
+        'ux_sucursales_nombre' => 'Ya existe una tienda con ese nombre en esa ciudad.',
         'SUCURSAL_DIRECCION_REQUERIDA' => 'Debe ingresar la dirección.',
         'SUCURSAL_DIRECCION_LARGA' => 'La dirección no puede tener más de 250 caracteres.',
         'SUCURSAL_HORARIO_LARGO' => 'El horario no puede tener más de 150 caracteres.',
@@ -50,17 +50,18 @@ class SucursalesController extends Controller
         'SUCURSAL_LATITUD_INVALIDA' => 'La latitud no es válida o está fuera de Ecuador.',
         'SUCURSAL_LONGITUD_INVALIDA' => 'La longitud no es válida o está fuera de Ecuador.',
         'SUCURSAL_ACTIVO_INVALIDO' => 'El valor de "Activa" no es válido.',
-        'SUCURSAL_NO_EXISTE' => 'La sucursal no existe o está en la papelera.',
-        'SUCURSAL_NO_EN_PAPELERA' => 'La sucursal no está en la papelera (puede que otro usuario ya la restauró).',
-        'REQUIERE_SUCURSALES' => 'Envíe el nuevo orden de las sucursales.',
-        'SUCURSALES_NO_COINCIDEN' => 'Las sucursales de la ciudad cambiaron mientras trabajaba (se agregó, movió o eliminó una). Vuelva a cargarla.',
+        'SUCURSAL_NO_EXISTE' => 'La tienda no existe o está en la papelera.',
+        'SUCURSAL_NO_EN_PAPELERA' => 'La tienda no está en la papelera (puede que otro usuario ya la restauró).',
+        'PAPELERA_SUCURSAL_ACTIVA' => 'No se puede eliminar porque está activa: inactívela primero.',
+        'REQUIERE_SUCURSALES' => 'Envíe el nuevo orden de las tiendas.',
+        'SUCURSALES_NO_COINCIDEN' => 'Las tiendas de la ciudad cambiaron mientras trabajaba (se agregó, movió o eliminó una). Vuelva a cargarla.',
     ];
 
     private const MENSAJES_FORMULARIO = [
-        'sci_id.required' => 'Seleccione la ciudad de la sucursal.',
+        'sci_id.required' => 'Seleccione la ciudad de la tienda.',
         'sci_id.integer' => 'La ciudad no es válida.',
-        'suc_nombre.required' => 'Debe ingresar el nombre de la sucursal.',
-        'suc_nombre.max' => 'El nombre de la sucursal no puede tener más de 100 caracteres.',
+        'suc_nombre.required' => 'Debe ingresar el nombre de la tienda.',
+        'suc_nombre.max' => 'El nombre de la tienda no puede tener más de 100 caracteres.',
         'suc_direccion.required' => 'Debe ingresar la dirección.',
         'suc_direccion.max' => 'La dirección no puede tener más de 250 caracteres.',
         'suc_horario.max' => 'El horario no puede tener más de 150 caracteres.',
@@ -71,8 +72,8 @@ class SucursalesController extends Controller
         'sci_nombre.required' => 'Debe ingresar el nombre de la ciudad.',
         'sci_nombre.max' => 'El nombre de la ciudad no puede tener más de 80 caracteres.',
         'sci_activo.boolean' => 'El valor de "Activa" no es válido.',
-        'sucursales.required' => 'Envíe el nuevo orden de las sucursales.',
-        'sucursales.array' => 'El orden de las sucursales no es válido.',
+        'sucursales.required' => 'Envíe el nuevo orden de las tiendas.',
+        'sucursales.array' => 'El orden de las tiendas no es válido.',
         'ciudades.required' => 'Envíe el nuevo orden de las ciudades.',
         'ciudades.array' => 'El orden de las ciudades no es válido.',
     ];
@@ -115,14 +116,14 @@ class SucursalesController extends Controller
                 $r->suc_longitud = $r->suc_longitud === null ? null : (float) $r->suc_longitud;
             }
 
-            return response()->json(RespuestaApi::returnResultado('success', 'Sucursales listadas con éxito', [
+            return response()->json(RespuestaApi::returnResultado('success', 'Tiendas listadas con éxito', [
                 'registros' => $registros,
                 'total' => (int) ($registros[0]->total_registros ?? 0),
                 'pagina' => $pagina,
                 'tamanio' => $tamanio,
             ]));
         } catch (\Throwable $th) {
-            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron listar las sucursales', $th->getMessage()));
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron listar las tiendas', $th->getMessage()));
         }
     }
 
@@ -139,9 +140,9 @@ class SucursalesController extends Controller
             $resultado = DB::selectOne('SELECT ecommerce.fn_sucursal_add(?::jsonb) AS suc_id', [json_encode($request->only(self::CAMPOS_PAYLOAD) + ['auditoria' => $this->contextoAuditoriaForense($request)])]);
             SucursalesTiendaController::limpiarCache();
 
-            return response()->json(RespuestaApi::returnResultado('success', 'Sucursal creada con éxito', ['suc_id' => $resultado->suc_id]));
+            return response()->json(RespuestaApi::returnResultado('success', 'Tienda creada con éxito', ['suc_id' => $resultado->suc_id]));
         } catch (QueryException $e) {
-            return $this->errorTraducido($e, 'Error al crear la sucursal');
+            return $this->errorTraducido($e, 'Error al crear la tienda');
         }
     }
 
@@ -158,9 +159,9 @@ class SucursalesController extends Controller
             $resultado = DB::selectOne('SELECT ecommerce.fn_sucursal_edit(?::jsonb) AS suc_id', [json_encode($payload + ['auditoria' => $this->contextoAuditoriaForense($request)])]);
             SucursalesTiendaController::limpiarCache();
 
-            return response()->json(RespuestaApi::returnResultado('success', 'Sucursal guardada con éxito', ['suc_id' => $resultado->suc_id]));
+            return response()->json(RespuestaApi::returnResultado('success', 'Tienda guardada con éxito', ['suc_id' => $resultado->suc_id]));
         } catch (QueryException $e) {
-            return $this->errorTraducido($e, 'Error al guardar la sucursal');
+            return $this->errorTraducido($e, 'Error al guardar la tienda');
         }
     }
 
@@ -178,9 +179,9 @@ class SucursalesController extends Controller
             $resultado = DB::selectOne('SELECT ecommerce.fn_sucursal_clonar(?::jsonb) AS suc_id', [json_encode($payload + ['auditoria' => $this->contextoAuditoriaForense($request)])]);
             SucursalesTiendaController::limpiarCache();
 
-            return response()->json(RespuestaApi::returnResultado('success', 'Sucursal clonada con éxito', ['suc_id' => $resultado->suc_id]));
+            return response()->json(RespuestaApi::returnResultado('success', 'Tienda clonada con éxito', ['suc_id' => $resultado->suc_id]));
         } catch (QueryException $e) {
-            return $this->errorTraducido($e, 'Error al clonar la sucursal');
+            return $this->errorTraducido($e, 'Error al clonar la tienda');
         }
     }
 
@@ -206,18 +207,18 @@ class SucursalesController extends Controller
 
             return response()->json(RespuestaApi::returnResultado('success', 'Orden guardado', null));
         } catch (QueryException $e) {
-            return $this->errorTraducido($e, 'Error al ordenar las sucursales');
+            return $this->errorTraducido($e, 'Error al ordenar las tiendas');
         }
     }
 
     public function eliminar(Request $request, int $id)
     {
-        return $this->accion('fn_sucursal_papelera', ['suc_id' => $id], $request, 'Sucursal enviada a la papelera', 'Error al eliminar la sucursal');
+        return $this->accion('fn_sucursal_papelera', ['suc_id' => $id], $request, 'Tienda enviada a la papelera', 'Error al eliminar la tienda');
     }
 
     public function restaurar(Request $request, int $id)
     {
-        return $this->accion('fn_sucursal_restaurar', ['suc_id' => $id], $request, 'Sucursal restaurada con éxito', 'Error al restaurar la sucursal');
+        return $this->accion('fn_sucursal_restaurar', ['suc_id' => $id], $request, 'Tienda restaurada con éxito', 'Error al restaurar la tienda');
     }
 
     // Sucursales en la papelera -> ecommerce.fn_sucursal_papelera_paginacion.
@@ -244,7 +245,7 @@ class SucursalesController extends Controller
     // Auditoría de UNA sucursal. GET ?suc_id=&pagina=&tamanio=&busqueda=
     public function auditoria(Request $request)
     {
-        return $this->auditoriaDe($request, 'suc_id', 'fn_sucursal_auditoria', 'Sucursal no válida', 'No se pudo cargar la auditoría de la sucursal');
+        return $this->auditoriaDe($request, 'suc_id', 'fn_sucursal_auditoria', 'Tienda no válida', 'No se pudo cargar la auditoría de la tienda');
     }
 
     // ================= Ciudades =================

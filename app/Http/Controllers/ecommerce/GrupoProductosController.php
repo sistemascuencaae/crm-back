@@ -265,6 +265,18 @@ class GrupoProductosController extends Controller
         }
     }
 
+    // Dónde se usa un grupo ("Página" → "Sección") -> ecommerce.fn_grupo_producto_usos. Para avisar antes de inactivarlo.
+    public function usos(int $id)
+    {
+        try {
+            $usos = array_map(fn ($f) => $f->lugar, DB::select('SELECT * FROM ecommerce.fn_grupo_producto_usos(?)', [$id]));
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Usos del grupo', ['usos' => $usos]));
+        } catch (\Throwable $th) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo saber dónde se usa el grupo', $th->getMessage()));
+        }
+    }
+
     // Grupos en la papelera -> ecommerce.fn_grupo_producto_papelera_paginacion.
     public function papelera(Request $request)
     {

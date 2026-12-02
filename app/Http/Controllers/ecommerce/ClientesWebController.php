@@ -71,7 +71,9 @@ class ClientesWebController extends Controller
                 'auditoria'  => $this->contextoAuditoriaForense($request),
             ])])->id;
 
-            return response()->json(RespuestaApi::returnResultado('success', 'Cliente guardado con éxito', ['clw_id' => $id]));
+            $activo = filter_var($request->input('activo'), FILTER_VALIDATE_BOOLEAN);
+
+            return response()->json(RespuestaApi::returnResultado('success', $activo ? 'Cliente activado' : 'Cliente desactivado', ['clw_id' => $id]));
         } catch (QueryException $e) {
             return $this->error($e, 'Error al guardar el cliente');
         }

@@ -146,6 +146,8 @@ class PaginasTiendaController extends Controller
                 $elemento['sel_valores'] = $elemento['sel_valores'] ?: (object) [];
             }
             unset($elemento);
+            // Producto en 360°: las fotos de la vista 360° de su producto (rutas de la base), con el servidor.
+            $seccion['vista_360'] = array_map(fn ($ruta) => url($ruta), is_array($seccion['vista_360'] ?? null) ? $seccion['vista_360'] : []);
             if (is_array($seccion['tarjetas'])) {
                 foreach ($seccion['tarjetas'] as $clave => $lista) {
                     $seccion['tarjetas'][$clave] = array_map(fn ($t) => $this->tarjeta($t), $lista);

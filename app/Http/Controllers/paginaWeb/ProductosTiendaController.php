@@ -78,7 +78,7 @@ class ProductosTiendaController extends Controller
     // Listado paginado de /shop (ecommerce.fn_producto_tienda_listar_paginacion):
     //   {registros: [tarjetas], total, pagina, tamanio,
     //    opciones (solo en la página 1, ecommerce.fn_producto_tienda_opciones; ver opciones()) | null,
-    //    grupo (solo con filtro grupo): {gpr_id, nombre} | null}
+    //    grupo (solo con filtro grupo): {gpr_id, nombre, disponible} | null}
     // La tienda carga la página siguiente con "Ver más productos".
     public function listar(Request $request)
     {
@@ -147,7 +147,8 @@ class ProductosTiendaController extends Controller
             ];
             if ($pagina === 1) {
                 [$resultado['opciones'], $grupoActivo] = $this->opciones($filas['opciones']);
-                // Con filtro de grupo: su nombre (chip de /shop), o null si no existe o no está activo
+                // Con filtro de grupo: {gpr_id, nombre, disponible} (disponible false = inactivo: /shop lo avisa), o null si
+                // no existe
                 if ($grupo !== null) {
                     $resultado['grupo'] = $grupoActivo;
                 }
@@ -251,6 +252,8 @@ class ProductosTiendaController extends Controller
                         'precio_anterior' => $p->precio_anterior !== null ? (float) $p->precio_anterior : null,
                         'es_moto'         => (bool) $p->es_moto,
                         'camino'          => json_decode($p->camino ?? '[]', true) ?? [],
+                        // Su vista 360° (si se muestra en la tienda): las fotos en su orden con el servidor; [] = sin botón 360°
+                        'vista_360'       => array_map(fn ($ruta) => url($ruta), json_decode($p->vista_360 ?? '[]', true) ?? []),
                         'cuotas'          => array_map(fn ($c) => ['plazo' => (int) $c->plazo, 'cuota' => (float) $c->cuota], $cuotas),
                         'marca'           => $p->mar_id === null ? null : [
                             'mar_id' => (int) $p->mar_id,
@@ -313,7 +316,7 @@ class ProductosTiendaController extends Controller
      *     camino: [{tpr_id, nombre}], marcas: [{mar_id, nombre, cantidad}], precio: {min, max} | null,
      *     caracteristicas: [{car_id, nombre, unidad, tipo, valores: [{clave, nombre, cantidad, marcado}]}],
      *     ignorados: ['categoria' | 'marca' | 'grupo']},
-     *    grupo activo {gpr_id, nombre} | null]
+     *    grupo {gpr_id, nombre, disponible} | null]
      */
     private function opciones(array $filas): array
     {
@@ -348,7 +351,7 @@ class ProductosTiendaController extends Controller
                     $opciones['precio'] = ['min' => (float) $o->minimo, 'max' => (float) $o->maximo];
                     break;
                 case 'grupo':
-                    $grupo = ['gpr_id' => (int) $o->id, 'nombre' => $o->nombre];
+                    $grupo = ['gpr_id' => (int) $o->id, 'nombre' => $o->nombre, 'disponible' => (bool) $o->marcado];
                     break;
                 case 'ignorado':
                     $opciones['ignorados'][] = $o->nombre;

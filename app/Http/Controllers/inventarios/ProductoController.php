@@ -77,11 +77,12 @@ class ProductoController extends Controller
         'pro_codbarras',
         'pro_visible_web',
         'pro_es_regalo',
+        'pro_permite_descuento',
         'pro_activo',
     ];
 
     // El código y la unidad no se cambian al editar (igual que en Dynamo); el peso y las medidas tampoco.
-    // pro_codigo2, pro_codigo3, pro_codbarras, pro_observacion, pro_visible_web y pro_es_regalo son opcionales: si no
+    // pro_codigo2, pro_codigo3, pro_codbarras, pro_observacion, pro_visible_web, pro_es_regalo y pro_permite_descuento son opcionales: si no
     // vienen, conservan su valor.
     private const CAMPOS_EDITAR = [
         'pro_nombre',
@@ -99,6 +100,7 @@ class ProductoController extends Controller
         'pro_codbarras',
         'pro_visible_web',
         'pro_es_regalo',
+        'pro_permite_descuento',
     ];
 
     private const REGLAS_COMUNES = [
@@ -120,6 +122,8 @@ class ProductoController extends Controller
         'pro_visible_web' => 'sometimes|boolean',
         // Es regalo. Opcional: al crear, si no viene, no es regalo; al clonar, el del origen.
         'pro_es_regalo' => 'sometimes|boolean',
+        // Permite descuento. Opcional: al crear, si no viene, lo permite; al clonar, el del origen.
+        'pro_permite_descuento' => 'sometimes|boolean',
         // Estado. Al crear y clonar es opcional (si no viene, nace activo); al editar es obligatorio (regla aparte).
         'pro_activo' => 'sometimes|boolean',
     ];
@@ -311,15 +315,15 @@ class ProductoController extends Controller
     }
 
     // Auditoría de UN producto: resumen (quién creó / última modificación) + eventos paginados de auditoria.logs_cambios.
-    // Marca del producto desde la lista (checks "Web" y "Regalo" de la grilla).
+    // Marca del producto desde la lista (checks "Web", "Regalo" y "Descuento" de la grilla).
     // Cambia solo esa marca (crm.fn_producto_web_marcar), sin la edición completa del producto.
-    // Body: { campo: pro_visible_web | pro_es_regalo | pro_oferta | pro_destacado, valor: true | false }
+    // Body: { campo: pro_visible_web | pro_es_regalo | pro_permite_descuento | pro_oferta | pro_destacado, valor: true | false }
     public function marcarProductoWeb(Request $request, int $id)
     {
         $validator = Validator::make($request->all(), [
             // pro_visible_web / pro_es_regalo: checks "Web" y "Regalo" de la lista; pro_oferta / pro_destacado: botones
             // del editor de secciones.
-            'campo' => 'required|in:pro_visible_web,pro_es_regalo,pro_oferta,pro_destacado',
+            'campo' => 'required|in:pro_visible_web,pro_es_regalo,pro_permite_descuento,pro_oferta,pro_destacado',
             'valor' => 'required|boolean',
         ]);
 

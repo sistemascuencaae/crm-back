@@ -73,7 +73,7 @@ class EnlacesController extends Controller
     public function opciones(Request $request)
     {
         $validator = Validator::make($request->query(), [
-            'tipo'     => 'required|in:categoria,marca',
+            'tipo'     => 'required|in:categoria,marca,producto',
             'pagina'   => 'nullable|integer|min:1',
             'tamanio'  => 'nullable|integer|min:1|max:100',
             'busqueda' => 'nullable|string|max:100',

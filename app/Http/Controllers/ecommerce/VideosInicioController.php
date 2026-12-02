@@ -26,21 +26,23 @@ class VideosInicioController extends Controller
         'REQUIERE_USUARIO' => 'No se pudo identificar al usuario. Vuelva a iniciar sesión.',
         'VIDEO_NOMBRE_REQUERIDO' => 'Debe ingresar el nombre del video.',
         'VIDEO_NOMBRE_LARGO' => 'El nombre del video no puede tener más de 100 caracteres.',
-        'VIDEO_DUPLICADO' => 'Ya existe un video con ese nombre (si está restaurando, cambie primero el nombre del otro).',
+        'VIDEO_DUPLICADO' => 'Ya existe un video con ese nombre.',
         'ux_videos_inicio_nombre' => 'Ya existe un video con ese nombre.',
         'VIDEO_ARCHIVO_REQUERIDO' => 'Suba el video.',
         'VIDEO_ARCHIVO_INVALIDO' => 'El video no es válido: vuelva a subirlo.',
+        'VIDEO_MOVIL_INVALIDO' => 'El video para celular no es válido: vuelva a subirlo.',
         'VIDEO_PREDETERMINADO_INVALIDO' => 'El valor de "Predeterminado" no es válido.',
         'VIDEO_PREDETERMINADO_INACTIVO' => 'El video predeterminado no se puede desactivar: quítele la marca o envíelo a la papelera.',
         'VIDEO_PREDETERMINADO_OCUPADO' => 'Ya hay otro video predeterminado: quítele la marca antes de restaurar este.',
         'ux_videos_inicio_predeterminado' => 'Ya hay otro video predeterminado.',
         'VIDEO_ACTIVO_INVALIDO' => 'El valor de "Activo" no es válido.',
-        'VIDEO_FECHA_DESDE_REQUERIDA' => 'Debe ingresar la fecha desde.',
-        'VIDEO_FECHA_HASTA_REQUERIDA' => 'Debe ingresar la fecha hasta.',
-        'VIDEO_FECHA_DESDE_INVALIDA' => 'La fecha desde no es válida.',
-        'VIDEO_FECHA_HASTA_INVALIDA' => 'La fecha hasta no es válida.',
-        'VIDEO_FECHAS_INVERTIDAS' => 'La fecha hasta no puede ser anterior a la fecha desde.',
+        'VIDEO_FECHA_DESDE_REQUERIDA' => 'Elija la fecha de inicio (un video activo lleva sus fechas).',
+        'VIDEO_FECHA_HASTA_REQUERIDA' => 'Elija la fecha de fin (un video activo lleva sus fechas).',
+        'VIDEO_FECHA_DESDE_INVALIDA' => 'La fecha de inicio no es válida.',
+        'VIDEO_FECHA_HASTA_INVALIDA' => 'La fecha de fin no es válida.',
+        'VIDEO_FECHAS_INVERTIDAS' => 'La fecha de fin no puede ser anterior a la de inicio.',
         'VIDEO_FECHAS_CRUZADAS' => 'Esas fechas se cruzan con otro video activo: la tienda no sabría cuál mostrar.',
+        'PAPELERA_VIDEO_ACTIVO' => 'No se puede eliminar porque está activo: desactívelo primero (al predeterminado, quítele la marca).',
         'VIDEO_NO_EXISTE' => 'El video no existe o está en la papelera.',
         'VIDEO_NO_EN_PAPELERA' => 'El video no está en la papelera (puede que otro usuario ya lo restauró).',
     ];
@@ -50,9 +52,10 @@ class VideosInicioController extends Controller
         'vin_nombre.max' => 'El nombre del video no puede tener más de 100 caracteres.',
         'vin_video.required' => 'Suba el video.',
         'vin_video.regex' => 'El video no es válido: vuelva a subirlo.',
+        'vin_video_movil.regex' => 'El video para celular no es válido: vuelva a subirlo.',
         'vin_predeterminado.boolean' => 'El valor de "Predeterminado" no es válido.',
-        'vin_fecha_desde.date_format' => 'La fecha desde no es válida.',
-        'vin_fecha_hasta.date_format' => 'La fecha hasta no es válida.',
+        'vin_fecha_desde.date_format' => 'La fecha de inicio no es válida.',
+        'vin_fecha_hasta.date_format' => 'La fecha de fin no es válida.',
         'vin_activo.boolean' => 'El valor de "Activo" no es válido.',
     ];
 
@@ -60,6 +63,7 @@ class VideosInicioController extends Controller
     private const CAMPOS_PAYLOAD = [
         'vin_nombre',
         'vin_video',
+        'vin_video_movil',
         'vin_predeterminado',
         'vin_fecha_desde',
         'vin_fecha_hasta',
@@ -104,7 +108,8 @@ class VideosInicioController extends Controller
             'video.required' => 'Elija un video.',
             'video.file' => 'Elija un video.',
             'video.uploaded' => 'El video no se pudo subir: puede pesar hasta 15 MB.',
-            'video.mimetypes' => 'Solo se aceptan videos MP4.',
+            // Un MP4 dañado tampoco pasa: el servidor no reconoce el archivo como video.
+            'video.mimetypes' => 'El archivo no es un video MP4 válido (puede estar dañado o tener otro formato).',
             'video.max' => 'El video no puede pesar más de 15 MB.',
         ]);
         if ($validator->fails()) {
@@ -142,7 +147,7 @@ class VideosInicioController extends Controller
     }
 
     // Modifica un video -> ecommerce.fn_video_inicio_edit. Lo que no viene se queda como está. Si cambió el
-    // video, el anterior se borra.
+    // video (o el vertical), el anterior se borra si ningún otro lo usa.
     public function editar(Request $request, int $id)
     {
         $validator = Validator::make($request->all(), $this->reglas(true), self::MENSAJES_FORMULARIO);
@@ -156,9 +161,14 @@ class VideosInicioController extends Controller
             $resultado = DB::selectOne('SELECT ecommerce.fn_video_inicio_edit(?::jsonb) AS vin_id', [json_encode($payload + ['auditoria' => $this->contextoAuditoriaForense($request)])]);
             VideosInicioTiendaController::limpiarCache();
 
-            $videoAnterior = $antes['vin_video'] ?? null;
-            if ($videoAnterior && $request->filled('vin_video') && $request->input('vin_video') !== $videoAnterior) {
-                ArchivosPaginaWeb::borrarRuta(VideosInicioTiendaController::CARPETA . '/' . basename($videoAnterior));
+            // Los archivos anteriores (horizontal y vertical) se borran solo si ningún otro video los usa (un clon
+            // comparte los archivos).
+            foreach (['vin_video', 'vin_video_movil'] as $campo) {
+                $anterior = $antes[$campo] ?? null;
+                if ($anterior && $request->exists($campo) && $request->input($campo) !== $anterior
+                    && !DB::selectOne('SELECT ecommerce.fn_video_inicio_archivo_en_uso(?) AS u', [$anterior])->u) {
+                    ArchivosPaginaWeb::borrarRuta(VideosInicioTiendaController::CARPETA . '/' . basename($anterior));
+                }
             }
 
             return response()->json(RespuestaApi::returnResultado('success', 'Video de inicio guardado con éxito', ['vin_id' => $resultado->vin_id]));
@@ -172,9 +182,24 @@ class VideosInicioController extends Controller
         return $this->accion('fn_video_inicio_papelera', ['vin_id' => $id], $request, 'Video de inicio enviado a la papelera', 'Error al eliminar el video de inicio');
     }
 
+    // Si estaba activo y sus fechas chocan con otro activo, la base lo restaura inactivo: se avisa.
     public function restaurar(Request $request, int $id)
     {
-        return $this->accion('fn_video_inicio_restaurar', ['vin_id' => $id], $request, 'Video de inicio restaurado con éxito', 'Error al restaurar el video de inicio');
+        $antes = $this->activo($id);
+        $respuesta = $this->accion('fn_video_inicio_restaurar', ['vin_id' => $id], $request, 'Video de inicio restaurado con éxito', 'Error al restaurar el video de inicio');
+        if ($antes && ($respuesta->getData()->status ?? '') === 'success' && !$this->activo($id)) {
+            return response()->json(RespuestaApi::returnResultado('success', 'Video restaurado como INACTIVO: sus fechas se cruzan con otro video activo. Cambie las fechas para activarlo.', ['vin_id' => $id]));
+        }
+
+        return $respuesta;
+    }
+
+    // Si el video está activo (también en la papelera).
+    private function activo(int $id): bool
+    {
+        $v = json_decode(DB::selectOne('SELECT ecommerce.fn_video_inicio_buscar(?) AS v', [$id])->v ?? 'null', true);
+
+        return (bool) ($v['vin_activo'] ?? false);
     }
 
     // Videos en la papelera -> ecommerce.fn_video_inicio_papelera_paginacion.
@@ -239,6 +264,8 @@ class VideosInicioController extends Controller
             'vin_nombre' => "$requerido|string|max:100",
             // En lista (no en texto con |): el regex lleva | y Laravel cortaría la regla ahí.
             'vin_video' => array_merge(explode('|', $requerido), ['string', 'regex:/^[A-Za-z0-9]{40}\.mp4$/']),
+            // El video vertical para el celular (opcional; null lo quita).
+            'vin_video_movil' => ['nullable', 'string', 'regex:/^[A-Za-z0-9]{40}\.mp4$/'],
             'vin_predeterminado' => $editar ? 'sometimes|boolean' : 'nullable|boolean',
             'vin_fecha_desde' => 'nullable|date_format:Y-m-d',
             'vin_fecha_hasta' => 'nullable|date_format:Y-m-d',
@@ -251,6 +278,7 @@ class VideosInicioController extends Controller
     {
         foreach ($registros as $r) {
             $r->video_url = VideosInicioTiendaController::urlVideo($r->vin_video ?? null);
+            $r->video_movil_url = VideosInicioTiendaController::urlVideo($r->vin_video_movil ?? null);
         }
 
         return $registros;
@@ -276,6 +304,11 @@ class VideosInicioController extends Controller
 
         foreach (self::MENSAJES_ERROR as $codigo => $mensaje) {
             if (preg_match('/\b' . preg_quote($codigo, '/') . '\b/', $texto)) {
+                // Fechas cruzadas: la base manda en el DETAIL con cuál ("Nombre" (dd/mm/aaaa al dd/mm/aaaa)).
+                if (str_ends_with($codigo, '_FECHAS_CRUZADAS') && preg_match('/DETAIL:\s*(.+)/', $texto, $m)) {
+                    $mensaje .= ' Choca con: ' . trim($m[1]) . '.';
+                }
+
                 return response()->json(RespuestaApi::returnResultado('error', $mensaje, null));
             }
         }
