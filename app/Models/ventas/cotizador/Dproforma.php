@@ -58,5 +58,8 @@ class Dproforma extends Model
         // 25-nov: los dos costos del producto ese día (el usado sigue en costo y origen_costo).
         'costo_promedio',
         'costo_negociacion',
+        // 1-dic: el último costo de compra y si el producto permitía descuento ese día (solo la foto).
+        'costo_ultima_compra',
+        'pro_permite_descuento',
     ];
 }

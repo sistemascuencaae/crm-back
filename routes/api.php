@@ -2087,6 +2087,8 @@ Route::group(["prefix" => "ventas", 'middleware' => ['jwt.auth', 'usuario.activo
     Route::post('/addCmargen', [CmargenController::class, 'addCmargen']);
     Route::post('/editCmargen/{id}', [CmargenController::class, 'editCmargen']);
     Route::get('/listProductosCmargen', [CmargenController::class, 'listProductosCmargen']);
+    // 1-dic-2026 (pedido del usuario): solo los productos de otros márgenes de las regiones elegidas (el catálogo va una vez).
+    Route::get('/listProductosBloqueadosCmargen', [CmargenController::class, 'listProductosBloqueadosCmargen']);
     Route::get('/cmargenAuditoria', [CmargenController::class, 'cmargenAuditoria']);
     // 11-nov-2026 (Fase 2): el ojito de Región de Margen y Aporte (RegionController).
     Route::get('/listPuntosVentaRegion/{reg_id}', [RegionController::class, 'listPuntosVentaRegion']);
@@ -2104,6 +2106,8 @@ Route::group(["prefix" => "ventas", 'middleware' => ['jwt.auth', 'usuario.activo
     Route::post('/addCaporte', [CaporteController::class, 'addCaporte']);
     Route::post('/editCaporte/{id}', [CaporteController::class, 'editCaporte']);
     Route::get('/listProductosCaporte', [CaporteController::class, 'listProductosCaporte']);
+    // 1-dic-2026 (pedido del usuario): solo los productos de otros aportes de las regiones elegidas (el catálogo va una vez).
+    Route::get('/listProductosBloqueadosCaporte', [CaporteController::class, 'listProductosBloqueadosCaporte']);
     Route::get('/caporteAuditoria', [CaporteController::class, 'caporteAuditoria']);
     // Cotizar: contado o credito con N productos (calcular = vista previa; guardar = la proforma del caso).
     // 11-nov-2026 (Fase 10): CotizarController es ahora ventas\cotizador\CotizarController (ver el use), con los mismos 5
