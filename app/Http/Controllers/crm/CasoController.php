@@ -1081,7 +1081,7 @@ class CasoController extends Controller
             //$userLogin = Auth::id();
             //$user = DB::selectOne("SELECT usu_tipo FROM crm.users where id = ?", [$userLogin]);
 
-            return Caso::selectRaw("*, (CASE WHEN crm.caso.acc_publico = false THEN 'PUBLICO' ELSE 'PRIVADO' END) AS acceso_caso")
+            $caso = Caso::selectRaw("*, (CASE WHEN crm.caso.acc_publico = false THEN 'PUBLICO' ELSE 'PRIVADO' END) AS acceso_caso")
                 ->with([
                     'user',
                     'userCreador',
@@ -1116,9 +1116,51 @@ class CasoController extends Controller
                     'tiempo_caso',
                     'agencia'
                 ])->where('id', $casoId)->first();
+
+            // 26-nov: perfil y comportamiento del cliente (la tarjeta los muestra y el WebSocket los lleva)
+            Caso::ponerPerfilComportamiento($caso);
+
+            return $caso;
         } catch (Exception $e) {
             $log->logError(CasoController::class, 'Error al listar el caso #' . $casoId, $e);
             return response()->json(RespuestaApi::returnResultado('error', 'Error', $e));
+        }
+    }
+
+    // 26-nov: comportamiento y tipo de cliente del caso para la cabecera del modal, con la misma regla de la tarjeta
+    // (crm.fn_caso_perfil_comportamiento_listar). Liviano: no trae el caso completo.
+    public function perfilComportamientoCaso($casoId)
+    {
+        $log = new Funciones();
+        try {
+            $caso = Caso::select('id')->find((int) $casoId);
+            if (!$caso) {
+                return response()->json(RespuestaApi::returnResultado('error', 'El caso no existe.', null));
+            }
+            Caso::ponerPerfilComportamiento($caso);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Perfil y comportamiento del caso', [
+                'perfil_cliente' => $caso->perfil_cliente,
+                'comportamiento_cliente' => $caso->comportamiento_cliente,
+            ]));
+        } catch (Exception $e) {
+            $log->logError(CasoController::class, 'Error al leer el perfil y el comportamiento del caso #' . $casoId, $e);
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo leer el perfil y el comportamiento del caso.', null));
+        }
+    }
+
+    // 26-nov: las opciones de los filtros de comportamiento y tipo de cliente del Kanban y la lista (los catálogos y
+    // SIN DATOS, crm.fn_caso_perfil_comportamiento_opciones)
+    public function perfilComportamientoOpciones()
+    {
+        $log = new Funciones();
+        try {
+            $fila = DB::selectOne('SELECT crm.fn_caso_perfil_comportamiento_opciones() AS resultado');
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Opciones de los filtros', json_decode($fila->resultado, true)));
+        } catch (Exception $e) {
+            $log->logError(CasoController::class, 'Error al listar las opciones de comportamiento y tipo de cliente', $e);
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron cargar las opciones de los filtros.', null));
         }
     }
 
@@ -1294,7 +1336,7 @@ class CasoController extends Controller
                 [$casoId, $faseId, $tipo_caso_id]
             );
 
-            $hayAutomaticos = false;
+            // QUITADO 27-nov (ya no hay requerimientos automáticos): $hayAutomaticos = false;
             for ($i = 0; $i < sizeof($reqFase); $i++) {
                 $reqCaso = new RequerimientoCaso();
                 $reqCaso->form_control_name = Funciones::fun_obtenerAlfanumericos($reqFase[$i]->nombre);
@@ -1350,17 +1392,15 @@ class CasoController extends Controller
                 }
 
                 $reqCaso->marcado = $this->validarEnrolamiento($casoId, $reqFase[$i]->tipo);
-                // 06-nov: los que llena el sistema nacen marcados: nunca frenan el cambio de fase, aunque el cálculo falle.
-                if (in_array($reqCaso->tipo_campo, RequerimientoCaso::TIPOS_AUTOMATICOS, true)) {
-                    $reqCaso->marcado = true;
-                    $hayAutomaticos = true;
-                }
+                // QUITADO 27-nov (ya no hay requerimientos automáticos): nacían marcados y se calculaban al entrar a la fase.
+                // if (in_array($reqCaso->tipo_campo, RequerimientoCaso::TIPOS_AUTOMATICOS, true)) {
+                //     $reqCaso->marcado = true;
+                //     $hayAutomaticos = true;
+                // }
                 $reqCaso->save();
             }
 
-            if ($hayAutomaticos) {
-                $this->calcularRequerimientosAutomaticos((int) $casoId);
-            }
+            // QUITADO 27-nov: if ($hayAutomaticos) { $this->calcularRequerimientosAutomaticos((int) $casoId); }
 
             $log->logInfo(CasoController::class, 'Se agregaron con exito los requerimientos de la fase ' . $faseId . ', en el caso #' . $casoId);
         } catch (Exception $e) {
@@ -1370,6 +1410,8 @@ class CasoController extends Controller
         }
     }
 
+    // QUITADO 27-nov (ya no hay requerimientos automáticos; la función SQL se borró). Reactivar = descomentar.
+    /*
     // Version 1.0
     // 06-nov: llena los requerimientos que calcula el sistema (crm.fn_requerimientos_caso_automaticos_calcular). Corre al entrar a
     // la fase y en Reintentar. Si falla, se registra y el caso sigue: dentro de la transacción de quien llama, DB::transaction es
@@ -1401,6 +1443,7 @@ class CasoController extends Controller
             $log->logError(CasoController::class, 'No se pudieron calcular los requerimientos automáticos del caso #' . $casoId, $e);
         }
     }
+    */
 
     public function validarEnrolamiento($casoId, $tipoCampo)
     {

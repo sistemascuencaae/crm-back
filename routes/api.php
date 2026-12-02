@@ -1139,6 +1139,10 @@ Route::group(['prefix' => 'crm', 'middleware' => ['jwt.auth', 'usuario.activo', 
     Route::get('/casoById/{id}', [CasoController::class, 'casoById']);
     // 27-oct: la consulta GaranCheck casada con el caso (cabecera y pestaña Calificación)
     Route::get('/casoConsultaGarancheck/{caso_id}', [CasoConsultaGarancheckController::class, 'mostrar'])->where('caso_id', '[0-9]+');
+    // 26-nov: comportamiento y tipo de cliente del caso (cabecera del modal; la misma regla de la tarjeta del tablero)
+    Route::get('/perfilComportamientoCaso/{caso_id}', [CasoController::class, 'perfilComportamientoCaso'])->where('caso_id', '[0-9]+');
+    // 26-nov: opciones de los filtros de comportamiento y tipo de cliente (Kanban y lista)
+    Route::get('/perfilComportamientoOpciones', [CasoController::class, 'perfilComportamientoOpciones']);
     // 30-oct (fase 3b de Yupana): el botón Calificar / Reintentar del caso: consulta con la agencia del caso, casa la consulta y guarda la calificación.
     Route::post('/casoCalificar/{caso_id}', [CasoConsultaGarancheckController::class, 'calificar'])->where('caso_id', '[0-9]+')->middleware('throttle:20,1,caso-calificar');
     // 19-nov-2026: la precalifica del caso (pestaña Precalifica) y su Reintentar (sale solo si falló).
@@ -2083,9 +2087,18 @@ Route::group(["prefix" => "ventas", 'middleware' => ['jwt.auth', 'usuario.activo
     Route::post('/addCmargen', [CmargenController::class, 'addCmargen']);
     Route::post('/editCmargen/{id}', [CmargenController::class, 'editCmargen']);
     Route::get('/listProductosCmargen', [CmargenController::class, 'listProductosCmargen']);
+    // 1-dic-2026 (pedido del usuario): solo los productos de otros márgenes de las regiones elegidas (el catálogo va una vez).
+    Route::get('/listProductosBloqueadosCmargen', [CmargenController::class, 'listProductosBloqueadosCmargen']);
     Route::get('/cmargenAuditoria', [CmargenController::class, 'cmargenAuditoria']);
     // 11-nov-2026 (Fase 2): el ojito de Región de Margen y Aporte (RegionController).
     Route::get('/listPuntosVentaRegion/{reg_id}', [RegionController::class, 'listPuntosVentaRegion']);
+    // 30-nov-2026 (pedido del usuario): Cotizador > Regiones (menú REGIONES): las regiones con sus puntos de venta, crear y cambiar
+    // regiones, el Guardar de los puntos de venta que cambian de región y la auditoría de una región (RegionController).
+    Route::get('/listRegion', [RegionController::class, 'listRegion']);
+    Route::post('/addRegion', [RegionController::class, 'addRegion']);
+    Route::post('/editRegion/{reg_id}', [RegionController::class, 'editRegion']);
+    Route::post('/guardarPuntosVentaRegion', [RegionController::class, 'guardarPuntosVentaRegion']);
+    Route::get('/regionAuditoria', [RegionController::class, 'regionAuditoria']);
     // 11-nov-2026 (Fase 3): Aportes (V01, pestaña 2) al estándar: CaporteController, un endpoint por método.
     Route::get('/listCaporte', [CaporteController::class, 'listCaporte']);
     Route::get('/listCombosCaporte', [CaporteController::class, 'listCombosCaporte']);
@@ -2093,6 +2106,8 @@ Route::group(["prefix" => "ventas", 'middleware' => ['jwt.auth', 'usuario.activo
     Route::post('/addCaporte', [CaporteController::class, 'addCaporte']);
     Route::post('/editCaporte/{id}', [CaporteController::class, 'editCaporte']);
     Route::get('/listProductosCaporte', [CaporteController::class, 'listProductosCaporte']);
+    // 1-dic-2026 (pedido del usuario): solo los productos de otros aportes de las regiones elegidas (el catálogo va una vez).
+    Route::get('/listProductosBloqueadosCaporte', [CaporteController::class, 'listProductosBloqueadosCaporte']);
     Route::get('/caporteAuditoria', [CaporteController::class, 'caporteAuditoria']);
     // Cotizar: contado o credito con N productos (calcular = vista previa; guardar = la proforma del caso).
     // 11-nov-2026 (Fase 10): CotizarController es ahora ventas\cotizador\CotizarController (ver el use), con los mismos 5
@@ -2202,6 +2217,10 @@ Route::group(["prefix" => "contabilidad", 'middleware' => ['jwt.auth', 'usuario.
     Route::get('/listCombosBanco', [BancoController::class, 'listCombosBanco']);
     Route::post('/addBanco', [BancoController::class, 'addBanco']);
     Route::post('/editBanco/{ban_id}', [BancoController::class, 'editBanco']);
+    // 27-nov (pedido del usuario): la auditoría de cada fila (el candado de la columna Acciones), con el permiso audit del menú.
+    Route::get('/emisorAuditoria', [EmisorController::class, 'emisorAuditoria']);
+    Route::get('/sistemaLiquidacionAuditoria', [SistemaLiquidacionController::class, 'sistemaLiquidacionAuditoria']);
+    Route::get('/bancoAuditoria', [BancoController::class, 'bancoAuditoria']);
 });
 
 // INVENTARIOS > PRODUCTOS: CRUD de public.producto (funciones crm.fn_producto_*).

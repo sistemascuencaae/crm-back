@@ -91,8 +91,7 @@ class CasoConsultaGarancheckController extends Controller
             $calificacion = $fila && $fila->resultado ? (json_decode($fila->resultado, true) ?: []) : [];
             $texto = $calificacion['calificacion_proveedor'] ?? null;
 
-            // 06-nov: con el score de la consulta se llenan los requerimientos automáticos que quedaron sin resultado.
-            app(CasoController::class)->calcularRequerimientosAutomaticos($casoId);
+            // QUITADO 27-nov (ya no hay requerimientos automáticos): app(CasoController::class)->calcularRequerimientosAutomaticos($casoId);
 
             // 19-nov: GaranCheck había fallado y ahora salió bien: se vuelve a precalificar si el TIPO CRÉDITO no se eligió.
             if ($consultaOk) {
@@ -121,8 +120,10 @@ class CasoConsultaGarancheckController extends Controller
                 return response()->json(RespuestaApi::returnResultado('error', ($cuerpo['message'] ?? 'No se pudo consultar al calificador.') . $sufijoCodigo, $data));
             }
 
+            // 26-nov (pedido del usuario): sin la calificación del proveedor en el mensaje, solo que la consulta salió bien.
+            // QUITADO 26-nov: ? 'Cliente calificado: ' . $texto
             $mensaje = $texto !== null && $texto !== ''
-                ? 'Cliente calificado: ' . $texto
+                ? 'La consulta se realizó correctamente.'
                 : 'La consulta se hizo, pero el calificador no devolvió la calificación.' . $sufijoCodigo;
 
             return response()->json(RespuestaApi::returnResultado('success', $mensaje, $data));

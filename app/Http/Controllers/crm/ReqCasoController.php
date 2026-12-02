@@ -275,10 +275,11 @@ class ReqCasoController extends Controller
                     $audit = new Audits();
                     $valorAntiguo = $requerimiento;
                     $audit->old_values = json_encode($valorAntiguo);
-                    // 06-nov: el valor de los que llena el sistema no se cambia a mano: desde el caso solo cambia la descripción.
-                    $requerimiento->update(in_array($requerimiento->tipo_campo, RequerimientoCaso::TIPOS_AUTOMATICOS, true)
-                        ? $request->only('descripcion')
-                        : $request->all());
+                    // QUITADO 27-nov (ya no hay requerimientos automáticos): los automáticos solo cambiaban la descripción.
+                    // $requerimiento->update(in_array($requerimiento->tipo_campo, RequerimientoCaso::TIPOS_AUTOMATICOS, true)
+                    //     ? $request->only('descripcion')
+                    //     : $request->all());
+                    $requerimiento->update($request->all());
                     // START Bloque de código que genera un registro de auditoría manualmente
                     $audit->user_id = Auth::id();
                     $audit->event = 'updated';
@@ -402,7 +403,10 @@ class ReqCasoController extends Controller
     public function listReqCasoId($casoId)
     {
         try {
-            $data = RequerimientoCaso::where('caso_id', $casoId)->get();
+            // QUITADO 26-nov (sin ORDER BY, la base los devolvía en su orden físico y cada cambio del TIPO CRÉDITO, que
+            // reescribe los 8 marcados, los mandaba al final): $data = RequerimientoCaso::where('caso_id', $casoId)->get();
+            // Mismo orden que la carga inicial del caso (getCaso y el tablero)
+            $data = RequerimientoCaso::where('caso_id', $casoId)->orderBy('id', 'asc')->orderBy('orden', 'asc')->get();
             return response()->json(RespuestaApi::returnResultado('success', 'Se guardo con éxito', $data));
         } catch (Exception $e) {
             return response()->json(RespuestaApi::returnResultado('error', 'Error', $e));

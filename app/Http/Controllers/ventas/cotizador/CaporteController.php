@@ -5,6 +5,7 @@ namespace App\Http\Controllers\ventas\cotizador;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\RespuestaApi;
 use App\Http\Traits\AuditoriaForenseTrait;
+use App\Http\Traits\CabeceraVariasRegionesTrait;
 use App\Models\ventas\cotizador\Caporte;
 use App\Models\ventas\cotizador\Daporte;
 use Exception;
@@ -24,6 +25,8 @@ use Illuminate\Support\Facades\Validator;
 class CaporteController extends Controller
 {
     use AuditoriaForenseTrait;
+    // 1-dic: crear en varias regiones de una vez.
+    use CabeceraVariasRegionesTrait;
 
     public function __construct()
     {
@@ -45,7 +48,7 @@ class CaporteController extends Controller
 
             return response()->json(RespuestaApi::returnResultado('success', 'Se listó con éxito', $registros));
         } catch (Exception $e) {
-            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron listar las cabeceras de aporte', $e->getMessage()));
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron listar los aportes', $e->getMessage()));
         }
     }
 
@@ -72,12 +75,12 @@ class CaporteController extends Controller
             $fila = DB::selectOne('SELECT ventas.fn_caporte_buscar(?) AS resultado', [(int) $id]);
 
             if (!$fila || !$fila->resultado) {
-                return response()->json(RespuestaApi::returnResultado('error', 'La cabecera de aporte no existe.', null));
+                return response()->json(RespuestaApi::returnResultado('error', 'El aporte no existe.', null));
             }
 
             return response()->json(RespuestaApi::returnResultado('success', 'Se obtuvo con éxito', json_decode($fila->resultado, true)));
         } catch (Exception $e) {
-            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo obtener la cabecera de aporte', $e->getMessage()));
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo obtener el aporte', $e->getMessage()));
         }
     }
 
@@ -96,6 +99,17 @@ class CaporteController extends Controller
             $payload = $this->payloadCaporte($request);
             $payload['auditoria'] = $this->contextoAuditoriaForense($request);
 
+            // 1-dic (pedido del usuario): con varias regiones, una cabecera por región (todo o nada).
+            $regIds = $this->regionesElegidas($request);
+            if (count($regIds) > 1) {
+                [$estado, $mensaje, $datos] = $this->crearEnVariasRegiones('fn_caporte_crear', $payload, $regIds, 'aporte', 'aportes');
+
+                return response()->json(RespuestaApi::returnResultado($estado, $mensaje, $datos));
+            }
+            if (count($regIds) === 1) {
+                $payload['reg_id'] = $regIds[0];
+            }
+
             $resultado = DB::selectOne('SELECT ventas.fn_caporte_crear(?::jsonb) AS resultado', [json_encode($payload, JSON_UNESCAPED_UNICODE)]);
             $respuesta = json_decode($resultado->resultado, true);
 
@@ -107,7 +121,7 @@ class CaporteController extends Controller
 
             return response()->json(RespuestaApi::returnResultado('error', $respuesta['message'], null));
         } catch (Exception $e) {
-            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo crear la cabecera de aporte', $e->getMessage()));
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo crear el aporte', $e->getMessage()));
         }
     }
 
@@ -138,7 +152,7 @@ class CaporteController extends Controller
 
             return response()->json(RespuestaApi::returnResultado('error', $respuesta['message'], null));
         } catch (Exception $e) {
-            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo actualizar la cabecera de aporte', $e->getMessage()));
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo actualizar el aporte', $e->getMessage()));
         }
     }
 
@@ -152,11 +166,22 @@ class CaporteController extends Controller
             $validator = Validator::make($request->query(), [
                 'caporte_id' => 'nullable|integer',
                 'reg_id' => 'nullable|integer',
+                // 1-dic: al crear en varias regiones, "1,2,3".
+                'reg_ids' => 'nullable|string',
                 'cotizador_parametros_id' => 'nullable|integer',
             ]);
 
             if ($validator->fails()) {
                 return response()->json(RespuestaApi::returnResultado('error', $validator->errors()->first(), $validator->errors()));
+            }
+
+            // 1-dic: con varias regiones, el catálogo de cada una junto (el conflicto dice de qué región es).
+            $regIds = $this->regionesElegidas($request, true);
+            if (count($regIds) > 1) {
+                $registros = $this->catalogoVariasRegiones('fn_caporte_productos_catalogo_productos',
+                    $this->enteroONulo($request->query('caporte_id')), $regIds, $this->enteroONulo($request->query('cotizador_parametros_id')));
+
+                return response()->json(RespuestaApi::returnResultado('success', 'Se listó con éxito', $registros));
             }
 
             $registros = DB::select('SELECT * FROM ventas.fn_caporte_productos_catalogo_productos(?::integer, ?::integer, ?::integer)', [
@@ -168,6 +193,41 @@ class CaporteController extends Controller
             return response()->json(RespuestaApi::returnResultado('success', 'Se listó con éxito', $registros));
         } catch (Exception $e) {
             return response()->json(RespuestaApi::returnResultado('error', 'No se pudo cargar el catálogo de productos', $e->getMessage()));
+        }
+    }
+
+    // Version 1.0
+    // GET /api/ventas/listProductosBloqueadosCaporte?caporte_id&reg_ids=1,2&cotizador_parametros_id — 1-dic-2026 (pedido del
+    // usuario): solo los productos que ya están en otro aporte de esas regiones y ese concepto ({pro_id, conflicto}). El
+    // formulario carga el catálogo una vez y al cambiar región o concepto pide solo esto. Sin regiones o sin concepto: [].
+    public function listProductosBloqueadosCaporte(Request $request)
+    {
+        try {
+            $validator = Validator::make($request->query(), [
+                'caporte_id' => 'nullable|integer',
+                'reg_ids' => 'nullable|string',
+                'cotizador_parametros_id' => 'nullable|integer',
+            ]);
+
+            if ($validator->fails()) {
+                return response()->json(RespuestaApi::returnResultado('error', $validator->errors()->first(), $validator->errors()));
+            }
+
+            $regIds = $this->regionesElegidas($request, true);
+            $concepto = $this->enteroONulo($request->query('cotizador_parametros_id'));
+            if (!$regIds || $concepto === null) {
+                return response()->json(RespuestaApi::returnResultado('success', 'Se listó con éxito', []));
+            }
+
+            $registros = DB::select('SELECT * FROM ventas.fn_caporte_productos_bloqueados(?::integer, ?::integer[], ?::integer)', [
+                $this->enteroONulo($request->query('caporte_id')),
+                '{' . implode(',', $regIds) . '}',
+                $concepto,
+            ]);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se listó con éxito', $registros));
+        } catch (Exception $e) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron revisar los productos de otros aportes', $e->getMessage()));
         }
     }
 
@@ -184,7 +244,7 @@ class CaporteController extends Controller
             $busqueda = trim((string) $request->query('busqueda', ''));
 
             if ($id <= 0) {
-                return response()->json(RespuestaApi::returnResultado('error', 'Cabecera de aporte no válida', null));
+                return response()->json(RespuestaApi::returnResultado('error', 'Aporte no válido', null));
             }
 
             $resumen = DB::selectOne('SELECT * FROM ventas.fn_caporte_auditoria_resumen(?)', [$id]);
@@ -198,7 +258,7 @@ class CaporteController extends Controller
                 'tamanio' => $tamanio,
             ]));
         } catch (Exception $e) {
-            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo cargar la auditoría de la cabecera de aporte', $e->getMessage()));
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo cargar la auditoría del aporte', $e->getMessage()));
         }
     }
 
@@ -209,6 +269,9 @@ class CaporteController extends Controller
         return [
             'cotizador_parametros_id' => 'nullable|integer',
             'reg_id' => 'nullable|integer',
+            // 1-dic: al crear, varias regiones = una cabecera por región.
+            'reg_ids' => 'nullable|array',
+            'reg_ids.*' => 'integer',
             'nombre' => 'nullable|string|max:255',
             'valor_aporte' => 'nullable|numeric',
             'activo' => 'nullable|boolean',
