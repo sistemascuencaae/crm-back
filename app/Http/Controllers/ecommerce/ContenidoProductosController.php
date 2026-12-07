@@ -10,15 +10,12 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 
-// Ecommerce > Contenido de productos: marketing pone las imágenes, la ficha y la descripción completa de los productos
-// que la tienda puede vender (stock vendible mayor a 0), sin entrar a Inventarios > Productos.
-//   - Aquí: el árbol de tipos, la lista (con lo que le falta a cada producto), la ficha (antes en
-//     inventarios/CaracterísticasProductoController) y la auditoría general de un producto (ficha, imágenes,
+// Contenido de los productos (se edita en Inventarios > PRODUCTOS, pestañas Imágenes, Ficha y Vista 360°; la antigua
+// pantalla Ecommerce > Contenido de productos se quitó el 2026-12-03):
+//   - Aquí: la ficha (inventarios.fn_producto_ficha_*) y la auditoría general de un producto (ficha, imágenes,
 //     descripción y vista 360° en una sola lista).
-//   - Las imágenes y la descripción completa tienen su propio controlador (ecommerce/ProductoImagenesController y
-//     ecommerce/ProductoDescripcionController, antes en inventarios/).
-// Las reglas viven en ecommerce.fn_contenido_producto_* (database/sql/contenido_productos.sql) y en
-// inventarios.fn_producto_ficha_* (la ficha, con su auditoría).
+//   - Las imágenes, la descripción completa y la vista 360° tienen su propio controlador (ecommerce/ProductoImagenes*,
+//     ecommerce/ProductoDescripcionController).
 class ContenidoProductosController extends Controller
 {
     public function __construct()
@@ -41,57 +38,6 @@ class ContenidoProductosController extends Controller
     ];
 
     private const CAMPOS_FICHA = ['valores', 'sueltas', 'orden'];
-
-    // Los filtros de "qué le falta" para el combo -> ecommerce.fn_contenido_producto_faltas.
-    public function faltas()
-    {
-        try {
-            $fila = DB::selectOne('SELECT ecommerce.fn_contenido_producto_faltas() AS f');
-
-            return response()->json(RespuestaApi::returnResultado('success', 'Filtros cargados con éxito', json_decode($fila->f, true)));
-        } catch (\Throwable $th) {
-            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron cargar los filtros', $th->getMessage()));
-        }
-    }
-
-    // Árbol de tipos con cuántos productos (con stock vendible) tiene cada rama -> ecommerce.fn_contenido_producto_arbol_tipos.
-    // GET ?falta=  (el mismo filtro de la lista: los conteos lo siguen)
-    public function arbol(Request $request)
-    {
-        try {
-            $falta = trim((string) $request->query('falta', '')) ?: null;
-            $registros = DB::select('SELECT * FROM ecommerce.fn_contenido_producto_arbol_tipos(?)', [$falta]);
-
-            return response()->json(RespuestaApi::returnResultado('success', 'Árbol de tipos cargado con éxito', ['registros' => $registros]));
-        } catch (\Throwable $th) {
-            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo cargar el árbol de tipos', $th->getMessage()));
-        }
-    }
-
-    // Productos con stock vendible, paginados, con lo que le falta a cada uno -> ecommerce.fn_contenido_producto_listar_paginacion.
-    // GET ?pagina=&tamanio=&busqueda=&tpr_id=&falta=
-    public function listar(Request $request)
-    {
-        try {
-            $pagina = max((int) $request->query('pagina', 1), 1);
-            $tamanio = min(max((int) $request->query('tamanio', 20), 1), 100);
-            $busqueda = trim((string) $request->query('busqueda', ''));
-            $tprId = $request->query('tpr_id');
-            $tprId = ($tprId === null || $tprId === '') ? null : (int) $tprId;
-            $falta = trim((string) $request->query('falta', '')) ?: null;
-
-            $registros = DB::select('SELECT * FROM ecommerce.fn_contenido_producto_listar_paginacion(?, ?, ?, ?, ?)', [$pagina, $tamanio, $busqueda, $tprId, $falta]);
-
-            return response()->json(RespuestaApi::returnResultado('success', 'Productos listados con éxito', [
-                'registros' => $registros,
-                'total' => (int) ($registros[0]->total_registros ?? 0),
-                'pagina' => $pagina,
-                'tamanio' => $tamanio,
-            ]));
-        } catch (\Throwable $th) {
-            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron listar los productos', $th->getMessage()));
-        }
-    }
 
     // Auditoría general de UN producto: todo lo que se hizo con su contenido (ficha, imágenes, descripción y vista 360°),
     // el más nuevo primero -> ecommerce.fn_contenido_producto_auditoria_listar_paginacion. GET ?pro_id=&pagina=&tamanio=&busqueda=
