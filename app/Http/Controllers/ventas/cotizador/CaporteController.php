@@ -292,6 +292,13 @@ class CaporteController extends Controller
             'detalles.*.maximo_negociacion' => 'nullable|numeric',
             'detalles.*.valor_aporte' => 'nullable|numeric',
             'detalles.*.activo' => 'nullable|boolean',
+            // 7-dic-2026 (pedido del usuario): el tipo, la cantidad y dónde aplica cada detalle (pro_id y alm_id).
+            'detalles.*.tipo_aporte' => 'nullable|string|max:20',
+            'detalles.*.cantidad_disponible' => 'nullable|integer',
+            'detalles.*.productos' => 'nullable|array',
+            'detalles.*.productos.*' => 'integer',
+            'detalles.*.almacenes' => 'nullable|array',
+            'detalles.*.almacenes.*' => 'integer',
             'productos' => 'nullable|array',
             'productos.*' => 'integer',
         ];
@@ -327,6 +334,12 @@ class CaporteController extends Controller
             $detalle['activo'] = $this->booleanoONulo($detalle['activo']);
             foreach (Daporte::DIAS as $dia) {
                 $detalle[$dia] = filter_var($d[$dia] ?? false, FILTER_VALIDATE_BOOLEAN);
+            }
+            // 7-dic-2026: listas finales de productos y almacenes del detalle; sin la clave no se tocan, [] = todos.
+            foreach (['productos', 'almacenes'] as $lista) {
+                if (isset($d[$lista]) && is_array($d[$lista])) {
+                    $detalle[$lista] = array_map('intval', array_values($d[$lista]));
+                }
             }
 
             return $detalle;
