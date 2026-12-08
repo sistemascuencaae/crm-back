@@ -224,6 +224,8 @@ class ProductoController extends Controller
                 'producto' => json_decode($fila->producto, true),
                 'tiene_movimientos' => (int) $fila->tiene_movimientos === 1,
                 'stock_actual' => (float) ($stock->stock_actual ?? 0),
+                // Con ofertas aprobadas de proveedores (dropshipping), el costo de negociación lo pone el que gana.
+                'costo_negociacion_bloqueado' => $this->costoNegociacionBloqueado((int) $id),
             ]));
         } catch (\Throwable $th) {
             return response()->json(RespuestaApi::returnResultado('error', 'No se pudo cargar el producto', $th->getMessage()));
@@ -305,6 +307,18 @@ class ProductoController extends Controller
 
         $payload = $request->only(self::CAMPOS_EDITAR);
         $payload['pro_id'] = (int) $id;
+
+        // Con ofertas aprobadas de proveedores (dropshipping) el costo de negociación lo pone el que gana: aquí no se
+        // cambia (el próximo cambio de ganador lo pisaría). Se guarda con el valor que ya tiene.
+        if ($this->costoNegociacionBloqueado((int) $id)) {
+            $actual = DB::selectOne('SELECT costo_negociacion FROM public.producto WHERE pro_id = ?', [(int) $id])->costo_negociacion ?? null;
+            $pedido = $request->input('costo_negociacion');
+            if ($pedido !== null && $pedido !== '' && ($actual === null || round((float) $pedido, 2) !== round((float) $actual, 2))) {
+                return response()->json(RespuestaApi::returnResultado('error',
+                    'El costo de negociación lo pone el proveedor que gana (Dropshipping): no se puede cambiar aquí.', null));
+            }
+            $payload['costo_negociacion'] = $actual;
+        }
 
         try {
             $resultado = DB::selectOne('SELECT crm.fn_producto_modificar(?::jsonb) AS pro_id', [json_encode($payload + ['auditoria' => $this->contextoAuditoriaForense($request)])]);
@@ -433,6 +447,12 @@ class ProductoController extends Controller
     }
 
     // errorInfo[2] trae solo el mensaje de PG (getMessage() incluye el SQL con el payload).
+    // ¿El costo de negociación lo pone el proveedor que gana? (la base decide: inventarios.fn_producto_costo_negociacion_bloqueado)
+    private function costoNegociacionBloqueado(int $proId): bool
+    {
+        return (bool) DB::selectOne('SELECT inventarios.fn_producto_costo_negociacion_bloqueado(?) AS b', [$proId])->b;
+    }
+
     private function errorTraducido(QueryException $e, string $porDefecto)
     {
         $texto = $e->errorInfo[2] ?? $e->getMessage();

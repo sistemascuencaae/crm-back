@@ -49,6 +49,13 @@ class ArchivosTiendaController extends Controller
         return $this->entregar($nombre, '/^[A-Za-z0-9]{40}\.(webp|jpg|png)$/', 'productos/' . $proId . '/descripcion');
     }
 
+    // Imágenes de la descripción de un proveedor (dropshipping > su producto).
+    // GET public/pagina-web/imagenes/productos/{proId}/descripcion/{pprId}/{nombre}
+    public function verImagenDescripcionProveedor(int $proId, int $pprId, string $nombre)
+    {
+        return $this->entregar($nombre, '/^[A-Za-z0-9]{40}\.(webp|jpg|png)$/', 'productos/' . $proId . '/descripcion/' . $pprId);
+    }
+
     // Logos de las marcas (los sube Inventarios > Marcas en marcas). GET public/pagina-web/imagenes/marcas/{nombre}
     public function verImagenMarca(string $nombre)
     {

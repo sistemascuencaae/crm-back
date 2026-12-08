@@ -6,23 +6,40 @@ use App\Http\Controllers\Controller;
 use App\Http\Controllers\paginaWeb\CategoriasTiendaController;
 use App\Http\Controllers\paginaWeb\ProductosTiendaController;
 use App\Http\Resources\RespuestaApi;
+use App\Http\Traits\ArchivosProveedorTrait;
 use App\Http\Traits\PermisoMenuTrait;
+use App\Servicios\PaginaWeb\ArchivosPaginaWeb;
+use App\Servicios\PaginaWeb\LimpiadorDocumento;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use PhpOffice\PhpSpreadsheet\Cell\DataValidation;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Style\Alignment;
+use PhpOffice\PhpSpreadsheet\Style\Fill;
+use PhpOffice\PhpSpreadsheet\Style\NumberFormat;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 // Dropshipping > Productos: la pantalla de Inventarios > Productos para los proveedores. El árbol solo trae los tipos
 // asignados al proveedor (Inventarios > Proveedores).
 // De qué proveedor es lo decide la base con el usuario de la sesión (inventarios.fn_dropshipping_proveedor_sesion):
 // un usuario ligado (perfil DROPSHIPPING) siempre trabaja con el suyo y el cli_id que llegue se ignora; un usuario
-// interno elige el proveedor en el combo. Funciones en database/sql/dropshipping/dropshipping_productos_arbol.sql.
+// interno elige el proveedor en el combo. Funciones en database/sql/dropshipping/dropshipping_instalacion.sql.
 class ProductoProveedorController extends Controller
 {
     use PermisoMenuTrait;
+    use ArchivosProveedorTrait;
 
     private const MENU = 'DROPSHIPPING-PRODUCTOS';
+    // Las imágenes van en la carpeta del producto (la misma de Inventarios), en el disco que diga crm.parametro 'NAS'.
+    private const CARPETA_IMAGENES = ArchivosPaginaWeb::CARPETA . '/productos';
+    private const IMAGEN_MAXIMO_KB = 2048;
+    // Vista 360°: lo mismo que la nuestra (ecommerce/ProductoImagenes360Controller).
+    private const IMAGEN_360_MAXIMO_PX = 1200;
+    private const RECOMENDADOS_360 = 36;
 
     // Código que lanza la función PG -> mensaje para el usuario.
     private const MENSAJES_ERROR = [
@@ -45,7 +62,33 @@ class ProductoProveedorController extends Controller
         'uq_productos_proveedores_codigo' => 'El proveedor ya usa ese código en otro producto.',
         'COSTO_PROVEEDOR_NO_VALIDO' => 'El costo debe ser mayor a 0.',
         'USUARIO_SIN_DYNAMO' => 'Ni su usuario ni quien ligó al proveedor tienen usuario en Dynamo: no se puede registrar la bitácora.',
+        'IMAGENES_MAXIMO' => 'Ya tiene 10 imágenes en este producto: quite una para subir otra.',
+        'IMAGEN_NO_EXISTE' => 'La imagen ya no existe.',
+        'IMAGEN_INVALIDA' => 'La imagen no es válida: súbala de nuevo.',
+        'FICHA_INVALIDA' => 'Los datos de la ficha no tienen un formato válido.',
+        'FICHA_DESACTUALIZADA' => 'Las características de esta categoría cambiaron. Vuelva a abrir el producto.',
+        'CAMPO_NUMERO' => 'Escriba solo un número (por ejemplo 150 o 150.5).',
+        'SUELTA_REPETIDA' => 'Ese nombre ya está en la ficha.',
+        'SUELTAS_MAXIMO' => 'Se pueden agregar como máximo 20 datos sueltos.',
+        'CAMPO_REQUERIDO:sueltas' => 'Cada dato suelto necesita nombre y valor.',
+        'CAMPO_LARGO:sueltas' => 'El nombre de un dato suelto admite 60 caracteres y su valor 500.',
+        'CAMPO_LARGO:valores' => 'Un valor de la ficha admite máximo 500 caracteres.',
+        'REQUIERE_IMAGENES' => 'Suba las fotos de la vista 360°.',
+        'IMAGENES_POCAS' => 'La vista 360° necesita al menos 2 fotos (se recomiendan 36).',
+        'IMAGEN_REPETIDA' => 'Una foto está repetida en la serie.',
+        'VISTA_NO_EXISTE' => 'Este producto no tiene vista 360°.',
+        'DESCRIPCION_LARGA' => 'La descripción es demasiado larga.',
+        'DESCRIPCION_NO_PERMITIDA' => 'La descripción tiene contenido no permitido.',
+        'CAMBIO_NO_EXISTE' => 'Ese cambio ya no está en revisión (puede que ya lo revisaron).',
+        'SOLO_USUARIOS_INTERNOS' => 'Su usuario no puede revisar el contenido de los proveedores.',
+        'CARGA_VACIA' => 'El archivo no tiene filas para cargar.',
+        'CARGA_MAXIMO' => 'El archivo admite máximo 2000 filas: divídalo en varios.',
     ];
+
+    // Carga masiva: columnas de la plantilla Excel (en este orden, encabezado en la fila 1) y límites.
+    private const CARGA_COLUMNAS = ['SKU', 'CODIGO', 'COSTO', 'ACTIVO'];
+    private const CARGA_MAXIMO_KB = 2048;
+    private const CARGA_MAXIMO_FILAS = 2000;
 
     public function __construct()
     {
@@ -203,13 +246,14 @@ class ProductoProveedorController extends Controller
             CategoriasTiendaController::limpiarCache();
             ProductosTiendaController::limpiarCache();
 
-            return response()->json(RespuestaApi::returnResultado('success', 'Producto registrado con éxito', ['ppr_id' => $fila->ppr_id]));
+            return response()->json(RespuestaApi::returnResultado('success', 'Producto registrado: queda pendiente de aprobación', ['ppr_id' => $fila->ppr_id]));
         } catch (QueryException $e) {
             return $this->errorTraducido($e, 'No se pudo registrar el producto');
         }
     }
 
     // Editar la oferta: código, costo y si está activa. POST editarProducto/{id}   (id = ppr_id)
+    // El costo y el activo se aplican al instante; el código de una oferta ya aprobada queda en revisión.
     public function editarProducto(Request $request, int $id)
     {
         if (!$this->tienePermiso(self::MENU, 'edit')) {
@@ -233,7 +277,9 @@ class ProductoProveedorController extends Controller
             CategoriasTiendaController::limpiarCache();
             ProductosTiendaController::limpiarCache();
 
-            return response()->json(RespuestaApi::returnResultado('success', 'Producto actualizado con éxito', ['ppr_id' => $id]));
+            return response()->json(RespuestaApi::returnResultado('success', $this->hayCambio($id, 'CODIGO')
+                ? 'Producto actualizado. El cambio de código queda pendiente de aprobación.'
+                : 'Producto actualizado con éxito', ['ppr_id' => $id]));
         } catch (QueryException $e) {
             return $this->errorTraducido($e, 'No se pudo actualizar el producto');
         }
@@ -247,13 +293,20 @@ class ProductoProveedorController extends Controller
         }
 
         try {
-            DB::selectOne('SELECT inventarios.fn_dropshipping_producto_eliminar(?::jsonb) AS ppr_id', [json_encode([
+            $fila = DB::selectOne('SELECT inventarios.fn_dropshipping_producto_eliminar(?::jsonb) AS datos', [json_encode([
                 'ppr_id' => $id,
                 'cli_id' => $request->input('cli_id'),
                 'auditoria' => $this->contextoAuditoriaForense($request),
             ])]);
+            // Su contenido se borró en la base (es suyo): ahora sus archivos (imágenes, fotos 360° y las de su descripción).
+            $datos = json_decode($fila->datos);
+            foreach ($datos->imagenes ?? [] as $img) {
+                $this->borrarImagen((int) $img->pro_id, $img->imagen);
+            }
+            $this->borrarArchivos360((int) $datos->pro_id, $datos->imagenes_360 ?? []);
+            $this->borrarImagenesDescripcion((int) $datos->pro_id, $id, null);
             CategoriasTiendaController::limpiarCache();
-            ProductosTiendaController::limpiarCache();
+            $this->limpiarCachesTienda();
 
             return response()->json(RespuestaApi::returnResultado('success', 'Producto quitado', ['ppr_id' => $id]));
         } catch (QueryException $e) {
@@ -304,6 +357,632 @@ class ProductoProveedorController extends Controller
 
             return $this->errorTraducido($e, 'No se pudieron listar los proveedores del producto');
         }
+    }
+
+    // Sus imágenes: las de su cambio en revisión si tiene uno; si no, las aprobadas. GET imagenes?ppr_id=&cli_id=
+    //   → { registros, maximo, estado: PENDIENTE (cambio en revisión) | APROBADO | null }
+    public function imagenes(Request $request)
+    {
+        if ($sinPermiso = $this->sinPermisoVer()) {
+            return $sinPermiso;
+        }
+
+        try {
+            $pprId = (int) $request->query('ppr_id', 0);
+            $registros = DB::select('SELECT * FROM inventarios.fn_dropshipping_imagenes_listar(?, ?, ?)', [
+                auth('api')->id(), $this->cliIdPedido($request), $pprId,
+            ]);
+            foreach ($registros as $r) {
+                $r->url = $this->urlImagen($r->pro_id, $r->ppi_imagen);
+            }
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Imágenes listadas con éxito', [
+                'registros' => $registros,
+                'estado' => DB::selectOne('SELECT inventarios.fn_dropshipping_imagenes_estado(?) AS e', [$pprId])->e,
+                'maximo' => (int) DB::selectOne('SELECT inventarios.fn_producto_imagen_maximo() AS m')->m,
+            ]));
+        } catch (QueryException $e) {
+            return $this->errorTraducido($e, 'No se pudieron listar las imágenes');
+        }
+    }
+
+    // Sube una imagen suya (WebP, máx. 2 MB): queda pendiente hasta que la aprueben en Inventarios > Productos.
+    // multipart: { ppr_id, imagen, cli_id? }
+    public function subirImagen(Request $request)
+    {
+        if (!$this->tienePermiso(self::MENU, 'edit')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Su perfil no tiene permiso para editar productos en Dropshipping.', null));
+        }
+
+        $validator = Validator::make($request->all(), [
+            'ppr_id' => 'required|integer|min:1',
+            'cli_id' => 'nullable|integer',
+            'imagen' => 'required|file|mimetypes:image/webp|max:' . self::IMAGEN_MAXIMO_KB,
+        ], [
+            'imagen.required' => 'Elija una imagen.',
+            'imagen.file' => 'Elija una imagen.',
+            'imagen.mimetypes' => 'Solo se aceptan imágenes WebP.',
+            'imagen.max' => 'La imagen no puede pesar más de 2 MB.',
+        ]);
+        if ($validator->fails()) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Datos inválidos: ' . $validator->errors()->first(), $validator->errors()));
+        }
+
+        // La carpeta es la del producto de la oferta; la base revisa después que la oferta sea del proveedor.
+        $proId = DB::selectOne('SELECT pro_id FROM inventarios.productos_proveedores WHERE ppr_id = ?', [(int) $request->input('ppr_id')])->pro_id ?? null;
+        if ($proId === null) {
+            return response()->json(RespuestaApi::returnResultado('error', self::MENSAJES_ERROR['PRODUCTO_NO_EXISTE'], null));
+        }
+
+        $nombre = Str::random(40) . '.webp';
+        if (!ArchivosPaginaWeb::guardar($request->file('imagen'), self::CARPETA_IMAGENES . '/' . $proId, $nombre)) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo guardar la imagen.', null));
+        }
+
+        try {
+            $fila = DB::selectOne('SELECT inventarios.fn_dropshipping_imagen_add(?::jsonb) AS ppi_id', [json_encode([
+                'ppr_id' => (int) $request->input('ppr_id'),
+                'cli_id' => $request->input('cli_id'),
+                'ppi_imagen' => $nombre,
+                'auditoria' => $this->contextoAuditoriaForense($request),
+            ])]);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Imagen agregada: queda pendiente de aprobación', ['ppi_id' => $fila->ppi_id]));
+        } catch (QueryException $e) {
+            // No quedó en la base (no es su oferta, ya tiene 10...): el archivo se borra.
+            $this->borrarImagen((int) $proId, $nombre);
+
+            return $this->errorTraducido($e, 'No se pudo agregar la imagen');
+        }
+    }
+
+    // Quita una imagen de su propuesta (si estaba aprobada, sigue en la tienda hasta que aprueben el cambio). El archivo
+    // se borra solo si ninguna versión lo usa. POST quitarImagen/{id} { ppr_id, cli_id? }  (id = ppi_id)
+    public function quitarImagen(Request $request, int $id)
+    {
+        if (!$this->tienePermiso(self::MENU, 'edit')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Su perfil no tiene permiso para editar productos en Dropshipping.', null));
+        }
+
+        try {
+            $fila = DB::selectOne('SELECT inventarios.fn_dropshipping_imagen_eliminar(?::jsonb) AS datos', [json_encode([
+                'ppi_id' => $id,
+                'ppr_id' => (int) $request->input('ppr_id'),
+                'cli_id' => $request->input('cli_id'),
+                'auditoria' => $this->contextoAuditoriaForense($request),
+            ])]);
+            $this->borrarArchivoDevuelto($fila->datos);
+            ProductosTiendaController::limpiarCache();
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Imagen quitada', ['ppi_id' => $id]));
+        } catch (QueryException $e) {
+            return $this->errorTraducido($e, 'No se pudo quitar la imagen');
+        }
+    }
+
+    // Su ficha (la de su cambio en revisión si tiene uno; si no, la aprobada): la plantilla del producto con sus valores
+    // y sus datos sueltos. GET ficha?ppr_id=&cli_id=   → { ficha: [...], estado: PENDIENTE | APROBADO | null }
+    public function ficha(Request $request)
+    {
+        if ($sinPermiso = $this->sinPermisoVer()) {
+            return $sinPermiso;
+        }
+
+        try {
+            $pprId = (int) $request->query('ppr_id', 0);
+            $ficha = DB::select('SELECT * FROM inventarios.fn_dropshipping_ficha_ver(?, ?, ?)', [
+                auth('api')->id(), $this->cliIdPedido($request), $pprId,
+            ]);
+            $estado = DB::selectOne('SELECT inventarios.fn_dropshipping_ficha_estado(?) AS estado', [$pprId])->estado;
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Ficha cargada con éxito', ['ficha' => $ficha, 'estado' => $estado]));
+        } catch (QueryException $e) {
+            return $this->errorTraducido($e, 'No se pudo cargar la ficha');
+        }
+    }
+
+    // Guarda su ficha (la reemplaza entera; si cambió, vuelve a pendiente). { ppr_id, cli_id?, valores: {car_id: valor}, sueltas: [{nombre, valor}] }
+    public function guardarFicha(Request $request)
+    {
+        if (!$this->tienePermiso(self::MENU, 'edit')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Su perfil no tiene permiso para editar productos en Dropshipping.', null));
+        }
+
+        $validator = Validator::make($request->all(), [
+            'ppr_id' => 'required|integer|min:1',
+            'cli_id' => 'nullable|integer',
+            'valores' => 'present|array',
+            'sueltas' => 'present|array|max:20',
+        ]);
+        if ($validator->fails()) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Datos inválidos: ' . $validator->errors()->first(), $validator->errors()));
+        }
+
+        try {
+            DB::selectOne('SELECT inventarios.fn_dropshipping_ficha_guardar(?::jsonb) AS ppr_id', [json_encode([
+                'ppr_id' => (int) $request->input('ppr_id'),
+                'cli_id' => $request->input('cli_id'),
+                'valores' => (object) $request->input('valores', []),
+                'sueltas' => array_values($request->input('sueltas', [])),
+                'auditoria' => $this->contextoAuditoriaForense($request),
+            ])]);
+
+            return response()->json(RespuestaApi::returnResultado('success', $this->hayCambio((int) $request->input('ppr_id'), 'FICHA')
+                ? 'Ficha enviada: queda pendiente de aprobación' : 'Ficha guardada: queda igual a la aprobada', null));
+        } catch (QueryException $e) {
+            return $this->errorTraducido($e, 'No se pudo guardar la ficha');
+        }
+    }
+
+    // ================= Vista 360° del proveedor =================
+    // Las fotos van en la carpeta 360 del producto (la misma de la nuestra, así la tienda arma la ruta igual); la base
+    // solo deja borrar las que ninguna otra serie del producto usa.
+
+    // Su serie (la de su cambio en revisión si tiene uno; si no, la aprobada; null si no tiene o si su cambio es quitarla),
+    // con la dirección de cada foto. GET vista360?ppr_id=&cli_id=
+    //   → { vista: { ppv_id, estado, imagenes: [{pp3_id, pp3_imagen, pp3_orden, url}] } | null, estado, recomendados, maximo_px }
+    public function vista360(Request $request)
+    {
+        if ($sinPermiso = $this->sinPermisoVer()) {
+            return $sinPermiso;
+        }
+
+        try {
+            $d = json_decode(DB::selectOne('SELECT inventarios.fn_dropshipping_vista_360_ver(?, ?, ?) AS d', [
+                auth('api')->id(), $this->cliIdPedido($request), (int) $request->query('ppr_id', 0),
+            ])->d, true);
+            $vista = $d['vista'] ?? null;
+            if ($vista) {
+                foreach ($vista['imagenes'] as $i => $imagen) {
+                    $vista['imagenes'][$i]['url'] = $this->url360((int) $d['pro_id'], $imagen['pp3_imagen']);
+                }
+            }
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Vista 360° cargada', [
+                'vista' => $vista,
+                'estado' => $d['estado'] ?? null,
+                'recomendados' => self::RECOMENDADOS_360,
+                'maximo_px' => self::IMAGEN_360_MAXIMO_PX,
+            ]));
+        } catch (QueryException $e) {
+            return $this->errorTraducido($e, 'No se pudo cargar la vista 360°');
+        }
+    }
+
+    // Sube UNA foto (todavía no queda en su serie: se guarda con guardarImagenes360). multipart: { ppr_id, cli_id?, imagen }
+    //   → { nombre, url, ancho, alto }
+    public function subirImagen360(Request $request)
+    {
+        if (!$this->tienePermiso(self::MENU, 'edit')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Su perfil no tiene permiso para editar productos en Dropshipping.', null));
+        }
+
+        $validator = Validator::make($request->all(), [
+            'ppr_id' => 'required|integer|min:1',
+            'cli_id' => 'nullable|integer',
+            'imagen' => 'required|file|mimetypes:image/webp|max:' . self::IMAGEN_MAXIMO_KB,
+        ], [
+            'imagen.required' => 'Elija una foto.',
+            'imagen.file' => 'Elija una foto.',
+            'imagen.mimetypes' => 'Solo se aceptan fotos WebP.',
+            'imagen.max' => 'Cada foto puede pesar hasta 2 MB.',
+        ]);
+        if ($validator->fails()) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Datos inválidos: ' . $validator->errors()->first(), $validator->errors()));
+        }
+
+        $medidas = @getimagesize($request->file('imagen')->getRealPath());
+        if (!$medidas) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo leer la foto: súbala de nuevo.', null));
+        }
+        if ($medidas[0] > self::IMAGEN_360_MAXIMO_PX || $medidas[1] > self::IMAGEN_360_MAXIMO_PX) {
+            return response()->json(RespuestaApi::returnResultado('error',
+                'Cada foto puede medir hasta ' . self::IMAGEN_360_MAXIMO_PX . ' px de ancho y de alto (esta mide ' . $medidas[0] . ' × ' . $medidas[1] . ' px).', null));
+        }
+
+        try {
+            $proId = $this->productoDeLaOferta($request);
+        } catch (QueryException $e) {
+            return $this->errorTraducido($e, 'No se pudo subir la foto');
+        }
+
+        $nombre = Str::random(40) . '.webp';
+        if (!ArchivosPaginaWeb::guardar($request->file('imagen'), $this->carpeta360($proId), $nombre)) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo guardar la foto.', null));
+        }
+
+        return response()->json(RespuestaApi::returnResultado('success', 'Foto subida', [
+            'nombre' => $nombre,
+            'url' => $this->url360($proId, $nombre),
+            'ancho' => $medidas[0],
+            'alto' => $medidas[1],
+        ]));
+    }
+
+    // Guarda su serie completa en su orden (la crea o la reemplaza; si cambió, vuelve a pendiente).
+    // { ppr_id, cli_id?, imagenes: [nombre…] }. Las fotos que dejó de usar se borran.
+    public function guardarImagenes360(Request $request)
+    {
+        if (!$this->tienePermiso(self::MENU, 'edit')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Su perfil no tiene permiso para editar productos en Dropshipping.', null));
+        }
+
+        $validator = Validator::make($request->all(), [
+            'ppr_id' => 'required|integer|min:1',
+            'cli_id' => 'nullable|integer',
+            'imagenes' => 'required|array',
+            'imagenes.*' => 'string|max:60',
+        ], ['imagenes.required' => 'Suba las fotos de la vista 360°.']);
+        if ($validator->fails()) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Datos inválidos: ' . $validator->errors()->first(), $validator->errors()));
+        }
+
+        try {
+            $r = json_decode(DB::selectOne('SELECT inventarios.fn_dropshipping_vista_360_guardar(?::jsonb) AS r', [json_encode([
+                'ppr_id' => (int) $request->input('ppr_id'),
+                'cli_id' => $request->input('cli_id'),
+                'imagenes' => array_values($request->input('imagenes', [])),
+                'auditoria' => $this->contextoAuditoriaForense($request),
+            ])])->r, true);
+            $this->borrarArchivos360((int) $r['pro_id'], $r['quitadas'] ?? []);
+            $this->limpiarCachesTienda();
+
+            return response()->json(RespuestaApi::returnResultado('success', $this->hayCambio((int) $request->input('ppr_id'), 'VISTA_360')
+                ? 'Vista 360° enviada: queda pendiente de aprobación' : 'Vista 360° guardada: queda igual a la aprobada', ['ppv_id' => $r['ppv_id']]));
+        } catch (QueryException $e) {
+            return $this->errorTraducido($e, 'No se pudo guardar la vista 360°');
+        }
+    }
+
+    // Quita su serie: si tiene una aprobada, quitarla queda en revisión (sigue en la tienda hasta que lo aprueben).
+    // POST eliminarImagenes360/{id} { cli_id? }  (id = ppr_id)
+    public function eliminarImagenes360(Request $request, int $id)
+    {
+        if (!$this->tienePermiso(self::MENU, 'edit')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Su perfil no tiene permiso para editar productos en Dropshipping.', null));
+        }
+
+        try {
+            $r = json_decode(DB::selectOne('SELECT inventarios.fn_dropshipping_vista_360_eliminar(?::jsonb) AS r', [json_encode([
+                'ppr_id' => $id,
+                'cli_id' => $request->input('cli_id'),
+                'auditoria' => $this->contextoAuditoriaForense($request),
+            ])])->r, true);
+            $this->borrarArchivos360((int) $r['pro_id'], $r['quitadas'] ?? []);
+            $this->limpiarCachesTienda();
+
+            return response()->json(RespuestaApi::returnResultado('success', $this->hayCambio($id, 'VISTA_360')
+                ? 'Quitar la vista 360° queda pendiente de aprobación' : 'Vista 360° quitada', null));
+        } catch (QueryException $e) {
+            return $this->errorTraducido($e, 'No se pudo quitar la vista 360°');
+        }
+    }
+
+    // Borra fotos subidas que no se guardaron (si algo falló al subir la serie). Solo las que ninguna serie usa.
+    // { ppr_id, cli_id?, imagenes: [nombre…] }
+    public function descartarImagenes360(Request $request)
+    {
+        $validator = Validator::make($request->all(), [
+            'ppr_id' => 'required|integer|min:1',
+            'cli_id' => 'nullable|integer',
+            'imagenes' => 'required|array',
+            'imagenes.*' => 'string|max:60',
+        ]);
+        if ($validator->fails()) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Datos inválidos: ' . $validator->errors()->first(), null));
+        }
+
+        try {
+            $proId = $this->productoDeLaOferta($request);
+            $sinUsar = json_decode(DB::selectOne('SELECT inventarios.fn_dropshipping_vista_360_sin_usar(?, ?::jsonb) AS r',
+                [$proId, json_encode(array_values($request->input('imagenes', [])))])->r, true);
+            $this->borrarArchivos360($proId, $sinUsar ?? []);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Fotos descartadas', ['borradas' => count($sinUsar ?? [])]));
+        } catch (QueryException $e) {
+            return $this->errorTraducido($e, 'No se pudieron descartar las fotos');
+        }
+    }
+
+    // ================= Descripción del proveedor =================
+    // Sus imágenes van en una carpeta propia (productos/{pro_id}/descripcion/{ppr_id}/): la limpieza de la nuestra no la toca.
+
+    // Su descripción (la de su cambio en revisión si tiene uno; si no, la aprobada). GET descripcion?ppr_id=&cli_id=
+    //   → { pro_id, ppr_id, contenido ('' si no tiene), estado, fecha }
+    public function descripcion(Request $request)
+    {
+        if ($sinPermiso = $this->sinPermisoVer()) {
+            return $sinPermiso;
+        }
+
+        try {
+            $d = json_decode(DB::selectOne('SELECT inventarios.fn_dropshipping_descripcion_ver(?, ?, ?) AS d', [
+                auth('api')->id(), $this->cliIdPedido($request), (int) $request->query('ppr_id', 0),
+            ])->d, true);
+            $d['contenido'] = $this->conImagenesCompletas($d['contenido'] ?? '');
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Descripción cargada', $d));
+        } catch (QueryException $e) {
+            return $this->errorTraducido($e, 'No se pudo cargar la descripción');
+        }
+    }
+
+    // Guarda su descripción (vacía = la quita; si cambió, vuelve a pendiente). { ppr_id, cli_id?, contenido }
+    public function guardarDescripcion(Request $request)
+    {
+        if (!$this->tienePermiso(self::MENU, 'edit')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Su perfil no tiene permiso para editar productos en Dropshipping.', null));
+        }
+
+        $validator = Validator::make($request->all(), [
+            'ppr_id' => 'required|integer|min:1',
+            'cli_id' => 'nullable|integer',
+            'contenido' => 'present|nullable|string|max:500000',
+        ], ['contenido.max' => 'La descripción es demasiado larga.']);
+        if ($validator->fails()) {
+            return response()->json(RespuestaApi::returnResultado('error', $validator->errors()->first(), null));
+        }
+
+        try {
+            $proId = $this->productoDeLaOferta($request);
+            $pprId = (int) $request->input('ppr_id');
+            $contenido = app(LimpiadorDocumento::class)->limpiar((string) $request->input('contenido', ''), $this->rutaDescripcion($proId, $pprId));
+            $r = json_decode(DB::selectOne('SELECT inventarios.fn_dropshipping_descripcion_guardar(?::jsonb) AS r', [json_encode([
+                'ppr_id' => $pprId,
+                'cli_id' => $request->input('cli_id'),
+                'contenido' => $contenido,
+                'auditoria' => $this->contextoAuditoriaForense($request),
+            ])])->r, true);
+            // Las imágenes que ya no usa ninguna de sus dos versiones (la aprobada y la propuesta).
+            $this->borrarImagenesDescripcion($proId, $pprId, trim((string) $r['contenidos']) === '' ? null : $r['contenidos']);
+
+            return response()->json(RespuestaApi::returnResultado('success',
+                $this->hayCambio($pprId, 'DESCRIPCION') ? 'Descripción enviada: queda pendiente de aprobación'
+                    : ($r['tiene'] ? 'Descripción guardada: queda igual a la aprobada' : 'Descripción quitada'), [
+                'tiene' => $r['tiene'],
+                'contenido' => $this->conImagenesCompletas($r['tiene'] ? $contenido : ''),
+            ]));
+        } catch (QueryException $e) {
+            return $this->errorTraducido($e, 'No se pudo guardar la descripción');
+        }
+    }
+
+    // Sube una imagen para su descripción (WebP, JPG o PNG hasta 2 MB). POST subirImagenDescripcion/{id} multipart:
+    // { imagen, cli_id? }  (id = ppr_id) → { nombre, url }. Queda en la descripción cuando la guarda.
+    public function subirImagenDescripcion(Request $request, int $id)
+    {
+        if (!$this->tienePermiso(self::MENU, 'edit')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Su perfil no tiene permiso para editar productos en Dropshipping.', null));
+        }
+
+        $validator = Validator::make($request->all(), [
+            'cli_id' => 'nullable|integer',
+            'imagen' => 'required|file|mimetypes:image/webp,image/jpeg,image/png|max:' . self::IMAGEN_MAXIMO_KB,
+        ], [
+            'imagen.required' => 'Elija una imagen.',
+            'imagen.file' => 'Elija una imagen.',
+            'imagen.mimetypes' => 'Solo se aceptan imágenes WebP, JPG o PNG.',
+            'imagen.max' => 'La imagen no puede pesar más de 2 MB.',
+        ]);
+        if ($validator->fails()) {
+            return response()->json(RespuestaApi::returnResultado('error', $validator->errors()->first(), null));
+        }
+
+        try {
+            $request->merge(['ppr_id' => $id]);
+            $proId = $this->productoDeLaOferta($request);
+        } catch (QueryException $e) {
+            return $this->errorTraducido($e, 'No se pudo subir la imagen');
+        }
+
+        $tipos = ['webp' => 'image/webp', 'jpg' => 'image/jpeg', 'png' => 'image/png'];
+        $extension = array_search($request->file('imagen')->getMimeType(), $tipos, true) ?: 'webp';
+        $nombre = Str::random(40) . '.' . $extension;
+        if (!ArchivosPaginaWeb::guardar($request->file('imagen'), $this->carpetaDescripcion($proId, $id), $nombre)) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo subir la imagen.', null));
+        }
+
+        return response()->json(RespuestaApi::returnResultado('success', 'Imagen subida', [
+            'nombre' => $nombre,
+            'url' => url(ltrim($this->rutaDescripcion($proId, $id), '/') . $nombre),
+        ]));
+    }
+
+    // La plantilla de la carga masiva (Excel): encabezado en la fila 1 como la de Dynamo > Series. GET plantillaCargaMasiva
+    public function plantillaCargaMasiva()
+    {
+        if ($sinPermiso = $this->sinPermisoVer()) {
+            return $sinPermiso;
+        }
+
+        $libro = new Spreadsheet();
+        $hoja = $libro->getActiveSheet();
+        $hoja->setTitle('Plantilla');
+        $ultimaFila = self::CARGA_MAXIMO_FILAS + 1;
+
+        foreach (self::CARGA_COLUMNAS as $i => $titulo) {
+            $hoja->setCellValue([$i + 1, 1], $titulo);
+        }
+        // SKU y código como texto (no se pierden ceros ni se vuelven números); costo con 2 decimales.
+        $hoja->getStyle("A1:B{$ultimaFila}")->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_TEXT);
+        $hoja->getStyle("C2:C{$ultimaFila}")->getNumberFormat()->setFormatCode('0.00');
+        $hoja->getStyle("D1:D{$ultimaFila}")->getNumberFormat()->setFormatCode(NumberFormat::FORMAT_TEXT);
+        // Activo: lista SI / NO.
+        $lista = new DataValidation();
+        $lista->setType(DataValidation::TYPE_LIST)->setFormula1('"SI,NO"')->setShowDropDown(true)
+            ->setAllowBlank(true)->setShowErrorMessage(true)->setErrorTitle('Activo')->setError('Elija SI o NO.');
+        $hoja->setDataValidation("D2:D{$ultimaFila}", $lista);
+
+        $encabezado = $hoja->getStyle('A1:D1');
+        $encabezado->getFont()->setBold(true)->setSize(11);
+        $encabezado->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setARGB('FFE5E7EB');
+        $encabezado->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER);
+        $hoja->freezePane('A2');
+        foreach (['A' => 22, 'B' => 32, 'C' => 14, 'D' => 10] as $columna => $ancho) {
+            $hoja->getColumnDimension($columna)->setWidth($ancho);
+        }
+
+        ob_start();
+        (new Xlsx($libro))->save('php://output');
+        $contenido = ob_get_clean();
+        $libro->disconnectWorksheets();
+
+        return response($contenido, 200, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => 'attachment; filename="plantilla_productos_proveedor.xlsx"',
+            'Content-Length' => strlen($contenido),
+        ]);
+    }
+
+    // Carga masiva de sus productos desde la plantilla Excel (SKU, CODIGO, COSTO, ACTIVO). Todo o nada: la base valida
+    // cada fila con las mismas reglas que crear / editar y, si alguna falla (o validar = 1), no guarda nada y devuelve
+    // los errores. Los nuevos nacen por aprobar. Para un usuario ligado, cli_id se ignora. El archivo solo se lee.
+    // POST cargaMasiva (multipart) { cli_id, validar: 1|0, archivo }
+    //   → { cargado, total, nuevas, actualizadas, sin_cambios, errores: [{fila, sku, mensaje}] }
+    public function cargaMasiva(Request $request)
+    {
+        if (!$this->tienePermiso(self::MENU, 'create')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Su perfil no tiene permiso para registrar productos en Dropshipping.', null));
+        }
+
+        $validator = Validator::make($request->all(), [
+            'cli_id' => 'nullable|integer',
+            'validar' => 'required|boolean',
+            'archivo' => 'required|file|max:' . self::CARGA_MAXIMO_KB,
+        ], [
+            'validar.*' => 'No se indicó si solo se valida.',
+            'archivo.required' => 'Elija el archivo Excel.',
+            'archivo.file' => 'Elija el archivo Excel.',
+            'archivo.max' => 'El archivo admite máximo 2 MB.',
+        ]);
+        if ($validator->fails()) {
+            return response()->json(RespuestaApi::returnResultado('error', $validator->errors()->first(), null));
+        }
+        $archivo = $request->file('archivo');
+        if (strtolower($archivo->getClientOriginalExtension()) !== 'xlsx') {
+            return response()->json(RespuestaApi::returnResultado('error', 'El archivo debe ser Excel .xlsx (descargue la plantilla).', null));
+        }
+
+        $filas = $this->leerExcel($archivo->getRealPath());
+        if (is_string($filas)) {
+            return response()->json(RespuestaApi::returnResultado('error', $filas, null));
+        }
+        if (!$filas) {
+            return response()->json(RespuestaApi::returnResultado('error', self::MENSAJES_ERROR['CARGA_VACIA'], null));
+        }
+
+        try {
+            $validar = $request->boolean('validar');
+            $r = json_decode(DB::selectOne('SELECT inventarios.fn_dropshipping_productos_carga_masiva(?::jsonb) AS r', [json_encode([
+                'cli_id' => $request->input('cli_id'),
+                'validar' => $validar,
+                'filas' => $filas,
+                'auditoria' => $this->contextoAuditoriaForense($request),
+            ])])->r, true);
+
+            if ($r['cargado']) {
+                // Los costos y los activos cambian quién gana: la tienda se refresca.
+                CategoriasTiendaController::limpiarCache();
+                $this->limpiarCachesTienda();
+            }
+            $mensaje = $r['errores'] ? 'El archivo tiene errores: corríjalos y vuelva a subirlo (no se guardó nada).'
+                : ($r['cargado'] ? 'Carga masiva guardada' : 'Archivo revisado: no tiene errores');
+
+            return response()->json(RespuestaApi::returnResultado('success', $mensaje, $r));
+        } catch (QueryException $e) {
+            return $this->errorTraducido($e, 'No se pudo hacer la carga masiva');
+        }
+    }
+
+    // La primera hoja del Excel en filas [{fila, sku, codigo, costo, activo}] (fila = la de Excel), o el error como texto.
+    // La fila 1 es el encabezado (SKU, CODIGO, COSTO, ACTIVO; sin importar mayúsculas ni tildes); las vacías se saltan.
+    private function leerExcel(string $ruta)
+    {
+        try {
+            $lector = IOFactory::createReader('Xlsx');
+            $lector->setReadDataOnly(true);
+            $hoja = $lector->load($ruta)->getSheet(0);
+        } catch (\Throwable $e) {
+            return 'No se pudo leer el archivo: guárdelo de nuevo como Excel .xlsx.';
+        }
+
+        $ultima = $hoja->getHighestDataRow();
+        // Las filas vacías del final no cuentan, pero un archivo enorme no se lee.
+        if ($ultima > self::CARGA_MAXIMO_FILAS * 3) {
+            return self::MENSAJES_ERROR['CARGA_MAXIMO'];
+        }
+        $datos = $hoja->rangeToArray('A1:D' . max($ultima, 1), null, true, false, false);
+
+        $normalizar = fn ($v) => strtoupper(trim(strtr((string) $v, ['ó' => 'o', 'Ó' => 'O'])));
+        if (array_map($normalizar, $datos[0]) !== self::CARGA_COLUMNAS) {
+            return 'La fila 1 debe tener el encabezado: ' . implode(', ', self::CARGA_COLUMNAS) . ' (descargue la plantilla).';
+        }
+
+        // Un número de Excel como texto sin notación científica (1250.5, 12345678).
+        $texto = function ($v): string {
+            if (is_float($v) || is_int($v)) {
+                return rtrim(rtrim(number_format((float) $v, 6, '.', ''), '0'), '.');
+            }
+
+            return trim((string) $v);
+        };
+
+        $filas = [];
+        foreach (array_slice($datos, 1) as $i => $v) {
+            $v = array_map($texto, $v);
+            if (implode('', $v) === '') {
+                continue;
+            }
+            $filas[] = ['fila' => $i + 2, 'sku' => $v[0], 'codigo' => $v[1], 'costo' => $v[2], 'activo' => $v[3]];
+        }
+
+        return $filas;
+    }
+
+    // El proveedor descarta su propio cambio en revisión (vuelve a lo aprobado). Los archivos que ya nadie usa se borran.
+    // POST descartarCambio/{id} { tipo: CODIGO | IMAGENES | FICHA | VISTA_360 | DESCRIPCION, cli_id? }  (id = ppr_id)
+    public function descartarCambio(Request $request, int $id)
+    {
+        if (!$this->tienePermiso(self::MENU, 'edit')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Su perfil no tiene permiso para editar productos en Dropshipping.', null));
+        }
+
+        $validator = Validator::make($request->all(), [
+            'tipo' => 'required|in:CODIGO,IMAGENES,FICHA,VISTA_360,DESCRIPCION',
+            'cli_id' => 'nullable|integer',
+        ]);
+        if ($validator->fails()) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Datos inválidos: ' . $validator->errors()->first(), null));
+        }
+
+        try {
+            $fila = DB::selectOne('SELECT inventarios.fn_dropshipping_cambio_descartar(?::jsonb) AS datos', [json_encode([
+                'ppr_id' => $id,
+                'cli_id' => $request->input('cli_id'),
+                'tipo' => $request->input('tipo'),
+                'auditoria' => $this->contextoAuditoriaForense($request),
+            ])]);
+            $this->borrarArchivosDelCambio($fila->datos);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Cambio descartado: queda lo aprobado', ['ppr_id' => $id]));
+        } catch (QueryException $e) {
+            return $this->errorTraducido($e, 'No se pudo descartar el cambio');
+        }
+    }
+
+    private function hayCambio(int $pprId, string $tipo): bool
+    {
+        return (bool) DB::selectOne('SELECT inventarios.fn_dropshipping_cambio_hay(?, ?) AS h', [$pprId, $tipo])->h;
+    }
+
+    // El producto de la oferta, revisando en la base que la oferta sea del proveedor (o que el usuario sea interno).
+    private function productoDeLaOferta(Request $request): int
+    {
+        $cliId = (int) $request->input('cli_id', 0);
+
+        return (int) DB::selectOne('SELECT (inventarios.fn_dropshipping_producto_propio(?, ?, ?)).pro_id AS pro_id', [
+            auth('api')->id(), $cliId > 0 ? $cliId : null, (int) $request->input('ppr_id', 0),
+        ])->pro_id;
     }
 
     // El cli_id que manda la pantalla (combo de los usuarios internos); para un usuario ligado la base lo ignora.
