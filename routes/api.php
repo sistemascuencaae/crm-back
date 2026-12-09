@@ -318,6 +318,10 @@ Route::group(["prefix" => "formulario"], function ($router) {
 
 });
 
+Route::group(["prefix" => "openceo"], function ($router) {
+    Route::get('/validarIdentificacion', [Cliente2Controller::class, 'validarIdentificacion'])->middleware('throttle:60,1,validar-identificacion');
+});
+
 // PÁGINA WEB (tienda): contenido visible, sin login (el header y el footer están en public/headers y public/footers)
 Route::get('public/pagina-web/categorias-menu', [CategoriasTiendaController::class, 'menu']);
 
@@ -742,13 +746,15 @@ Route::group(['prefix' => 'crm', 'middleware' => ['jwt.auth', 'usuario.activo', 
     Route::get('/listTablerosByUserId/{user_id}', [TableroController::class, 'listTablerosByUserId']); // lista de tableros por user_id
 
     // !START MIS CASOS
-    Route::get('/listTableroMisCasosPendientes/{fechaInicio}/{fechaFin}/{user_id}', [TableroController::class, 'listTableroMisCasosPendientes']);
-    Route::get('/listTableroMisCasosTerminados/{fechaInicio}/{fechaFin}/{user_id}', [TableroController::class, 'listTableroMisCasosTerminados']);
-    Route::get('/listTableroMisCasosRechazados/{fechaInicio}/{fechaFin}/{user_id}', [TableroController::class, 'listTableroMisCasosRechazados']);
+    Route::get('/listarMisCasos', [TableroController::class, 'listarMisCasos']); // 9-dic: paginada (reemplaza a las 6 de abajo)
+    // QUITADO 9-dic:
+    // Route::get('/listTableroMisCasosPendientes/{fechaInicio}/{fechaFin}/{user_id}', [TableroController::class, 'listTableroMisCasosPendientes']);
+    // Route::get('/listTableroMisCasosTerminados/{fechaInicio}/{fechaFin}/{user_id}', [TableroController::class, 'listTableroMisCasosTerminados']);
+    // Route::get('/listTableroMisCasosRechazados/{fechaInicio}/{fechaFin}/{user_id}', [TableroController::class, 'listTableroMisCasosRechazados']);
 
-    Route::get('/listTableroMisCasosPendientesPorCampo/{tipo_campo}/{valor}/{user_id}', [TableroController::class, 'listTableroMisCasosPendientesPorCampo']);
-    Route::get('/listTableroMisCasosTerminadosPorCampo/{tipo_campo}/{valor}/{user_id}', [TableroController::class, 'listTableroMisCasosTerminadosPorCampo']);
-    Route::get('/listTableroMisCasosRechazadosPorCampo/{tipo_campo}/{valor}/{user_id}', [TableroController::class, 'listTableroMisCasosRechazadosPorCampo']);
+    // Route::get('/listTableroMisCasosPendientesPorCampo/{tipo_campo}/{valor}/{user_id}', [TableroController::class, 'listTableroMisCasosPendientesPorCampo']);
+    // Route::get('/listTableroMisCasosTerminadosPorCampo/{tipo_campo}/{valor}/{user_id}', [TableroController::class, 'listTableroMisCasosTerminadosPorCampo']);
+    // Route::get('/listTableroMisCasosRechazadosPorCampo/{tipo_campo}/{valor}/{user_id}', [TableroController::class, 'listTableroMisCasosRechazadosPorCampo']);
     // !END MIS CASOS
 
 
@@ -1421,6 +1427,10 @@ Route::group(["prefix" => "formulario", 'middleware' => ['jwt.auth', 'usuario.ac
     Route::get('/listCFormulario/{cForm_id}', [Formulario2Controller::class, 'listCFormulario']);
     Route::post('/editValorRespuesta/{id}', [Formulario2Controller::class, 'editValorRespuesta']); // Editar
 
+    // 9-dic: editor de formularios: respuestas por campo (aviso) y anchos de la vista previa en lote
+    Route::get('/listConteoRespuestasCampos/{form_id}', [Formulario2Controller::class, 'listConteoRespuestasCampos'])->whereNumber('form_id');
+    Route::post('/editAnchosCampos', [Formulario2Controller::class, 'editAnchosCampos']);
+
     // Route::get('/listCliente_byIdentificacion/{identificacion}', [Formulario2Controller::class, 'listCliente_byIdentificacion']); // lista del cliente por cedula
     Route::get('/listFacturasPendientes/{fechaInicio}/{fechaFin}', [Formulario2Controller::class, 'listFacturasPendientes']); // lista de facturas
     Route::get('/listFacturasProcesadas/{fechaInicio}/{fechaFin}', [Formulario2Controller::class, 'listFacturasProcesadas']); // lista de facturas
@@ -1750,7 +1760,8 @@ Route::group(["prefix" => "openceo", 'middleware' => ['jwt.auth', 'usuario.activ
     Route::get('/solicitudCreditoCliente/{cliId}', [Cliente2Controller::class, 'solicitudCredito']);
     Route::get('/buscarClienteIdentificacion', [Cliente2Controller::class, 'buscarPorIdentificacion']);
     // 08-dic: solo dice si la cédula o el RUC es válido (campo IDENTIFICACION de los formularios)
-    Route::get('/validarIdentificacion', [Cliente2Controller::class, 'validarIdentificacion']);
+    // MOVIDA 09-dic a RUTAS SIN TOKEN: el formulario externo no tiene sesión (daba 401 y recargaba la página).
+    // Route::get('/validarIdentificacion', [Cliente2Controller::class, 'validarIdentificacion']);
     Route::get('/clienteAuditoria', [Cliente2Controller::class, 'clienteAuditoria']);
     Route::get('/clienteSolicitudCreditoHistorial', [Cliente2Controller::class, 'solicitudCreditoHistorial']);
     Route::get('/direccionesHistoricoCliente', [Cliente2Controller::class, 'direccionesHistorico']);

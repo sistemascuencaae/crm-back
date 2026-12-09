@@ -15,7 +15,7 @@ class ClienteController extends Controller
 {
     public function __construct()
     {
-        $this->middleware('auth:api');
+        $this->middleware('auth:api')->except(['validarIdentificacion']);
     }
 
     // Mensaje amigable para cada excepción que puede lanzar crm.fn_clientes_registrar

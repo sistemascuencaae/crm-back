@@ -20,6 +20,8 @@ use App\Models\crm\credito\ClienteEnrolamiento;
 use App\Models\crm\Estados;
 use App\Models\crm\EstadosFormulas;
 use App\Models\crm\formularios2\CasoComprobante;
+use App\Models\crm\formularios2\CForm;
+use App\Models\crm\formularios2\Form;
 use App\Models\crm\Miembros;
 use App\Models\crm\Notificaciones;
 use App\Models\crm\ReferenciasCliente;
@@ -2718,6 +2720,12 @@ class CasoController extends Controller
         }
         // id del formulario dinámico (cform) creado en el request previo addCDFormulario
         $formId2 = $request->input('form_id2');
+
+        // 9-dic: sin sesión del CRM solo se crean casos de formularios externos. Va antes del try: si se rechaza no se borra nada.
+        $mensajeSinSesion = Form::mensajeSinSesion($formId2 ? CForm::where('id', $formId2)->value('form_id') : null);
+        if ($mensajeSinSesion) {
+            return response()->json(RespuestaApi::returnResultado('error', $mensajeSinSesion, null));
+        }
 
         try {
             // 07-nov: con usuario autenticado (Nuevo caso del tablero; formulario externo abierto con sesión), el creador,

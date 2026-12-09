@@ -23,6 +23,8 @@ class TableroController extends Controller
 {
     // Tope del Excel de Todos los casos (tamanio = 0).
     private const TOPE_EXCEL_TODOS_LOS_CASOS = 10000;
+    // 9-dic: tope del Excel de Mis Casos (tamanio = 0), el mismo del Modo Lista.
+    private const TOPE_EXCEL_MIS_CASOS = 5000;
 
     public function __construct()
     {
@@ -430,181 +432,225 @@ class TableroController extends Controller
 
 
     // !START EndPoint para la tabla o pantalla de MIS CASOS
-    // ?START filtros por fechas
-    public function listTableroMisCasosPendientes($fechaInicio, $fechaFin, $user_id)
+    // QUITADO 9-dic: los 6 métodos de abajo leían crm.av_mis_casos (15-30 s); los reemplaza listarMisCasos.
+    // // ?START filtros por fechas
+    // public function listTableroMisCasosPendientes($fechaInicio, $fechaFin, $user_id)
+    // {
+    //     $log = new Funciones();
+    //     try {
+    //         // 07-nov: "Mis casos" son los del usuario del token; el {user_id} de la URL se ignora (solo lo manda
+    //         // tablero-mis-casos con el id propio; ninguna pantalla de administrador la usa para ver a otro)
+    //         $user_id = auth('api')->id();
+
+    //         $fechaInicio = Carbon::parse($fechaInicio)->startOfDay(); // Opcional: incluye todo el día
+    //         $fechaFin = Carbon::parse($fechaFin)->endOfDay();         // Opcional: incluye todo el día
+
+    //         $data = VistaMisCasos::where(function ($query) use ($user_id) {
+    //             $query->where('id_usuario_miembro', $user_id);
+    //         })
+    //             ->whereBetween('fecha_inicio', [$fechaInicio, $fechaFin])
+    //             // ->with(['miembros.usuario.departamento', 'estadodos'])
+    //             ->with(['estadodos'])
+    //             ->whereHas('estadodos', function ($query) {
+    //                 $query->whereNotIn('nombre', ['TERMINADO', 'Rechazado']);
+    //             })
+    //             ->get();
+
+    //         $log->logInfo(TableroController::class, 'Se listo con exito los casos para el tablero mis casos, con el user_id: ' . $user_id);
+
+    //         return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
+    //     } catch (Exception $e) {
+    //         $log->logError(TableroController::class, 'Error al listar los casos para el tablero mis casos, con el user_id: ' . $user_id, $e);
+
+    //         return response()->json(RespuestaApi::returnResultado('error', 'Error', $e));
+    //     }
+    // }
+
+    // public function listTableroMisCasosTerminados($fechaInicio, $fechaFin, $user_id)
+    // {
+    //     $log = new Funciones();
+    //     try {
+    //         $user_id = auth('api')->id(); // 07-nov: el del token, no el de la URL (ver listTableroMisCasosPendientes)
+
+    //         $fechaInicio = Carbon::parse($fechaInicio)->startOfDay(); // Opcional: incluye todo el día
+    //         $fechaFin = Carbon::parse($fechaFin)->endOfDay();         // Opcional: incluye todo el día
+
+    //         $data = VistaMisCasos::where(function ($query) use ($user_id) {
+    //             $query->where('id_usuario_miembro', $user_id);
+    //         })
+    //             ->whereBetween('fecha_inicio', [$fechaInicio, $fechaFin])
+    //             //->with(['miembros.usuario.departamento', 'estadodos'])
+    //             ->with(['estadodos'])
+    //             ->whereHas('estadodos', function ($query) {
+    //                 $query->where('nombre', 'TERMINADO');
+    //             })
+    //             ->get();
+
+    //         $log->logInfo(TableroController::class, 'Se listo con exito los casos para el tablero mis casos, con el user_id: ' . $user_id);
+
+    //         return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
+    //     } catch (Exception $e) {
+    //         $log->logError(TableroController::class, 'Error al listar los casos para el tablero mis casos, con el user_id: ' . $user_id, $e);
+
+    //         return response()->json(RespuestaApi::returnResultado('error', 'Error', $e));
+    //     }
+    // }
+
+    // public function listTableroMisCasosRechazados($fechaInicio, $fechaFin, $user_id)
+    // {
+    //     $log = new Funciones();
+    //     try {
+    //         $user_id = auth('api')->id(); // 07-nov: el del token, no el de la URL (ver listTableroMisCasosPendientes)
+
+    //         $fechaInicio = Carbon::parse($fechaInicio)->startOfDay(); // Opcional: incluye todo el día
+    //         $fechaFin = Carbon::parse($fechaFin)->endOfDay();         // Opcional: incluye todo el día
+
+    //         $data = VistaMisCasos::where(function ($query) use ($user_id) {
+    //             $query->where('id_usuario_miembro', $user_id);
+    //         })
+    //             ->whereBetween('fecha_inicio', [$fechaInicio, $fechaFin])
+    //             //->with(['miembros.usuario.departamento', 'estadodos'])
+    //             ->with(['estadodos'])
+    //             ->whereHas('estadodos', function ($query) {
+    //                 $query->where('nombre', 'Rechazado');
+    //             })
+    //             ->get();
+
+    //         $log->logInfo(TableroController::class, 'Se listo con exito los casos para el tablero mis casos, con el user_id: ' . $user_id);
+
+    //         return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
+    //     } catch (Exception $e) {
+    //         $log->logError(TableroController::class, 'Error al listar los casos para el tablero mis casos, con el user_id: ' . $user_id, $e);
+
+    //         return response()->json(RespuestaApi::returnResultado('error', 'Error', $e));
+    //     }
+    // }
+    // // ?END filtros por fechas
+
+
+
+    // // ?START filtros por campo específico
+    // public function listTableroMisCasosPendientesPorCampo($tipo_campo, $valor, $user_id)
+    // {
+    //     $log = new Funciones();
+    //     try {
+    //         $user_id = auth('api')->id(); // 07-nov: el del token, no el de la URL (ver listTableroMisCasosPendientes)
+
+    //         $data = VistaMisCasos::where(function ($query) use ($user_id) {
+    //             $query->where('id_usuario_miembro', $user_id);
+    //         })
+    //             ->where($tipo_campo, 'ILIKE', '%' . $valor . '%')
+    //             ->with(['estadodos'])
+    //             ->whereHas('estadodos', function ($query) {
+    //                 $query->whereNotIn('nombre', ['TERMINADO', 'Rechazado']);
+    //             })
+    //             ->get();
+
+    //         $log->logInfo(TableroController::class, 'Se listo con exito los casos para el tablero mis casos por campo: ' . $tipo_campo . ', valor: ' . $valor . ', user_id: ' . $user_id);
+
+    //         return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
+    //     } catch (Exception $e) {
+    //         $log->logError(TableroController::class, 'Error al listar los casos para el tablero mis casos por campo, user_id: ' . $user_id, $e);
+
+    //         return response()->json(RespuestaApi::returnResultado('error', 'Error', $e));
+    //     }
+    // }
+
+    // public function listTableroMisCasosTerminadosPorCampo($tipo_campo, $valor, $user_id)
+    // {
+    //     $log = new Funciones();
+    //     try {
+    //         $user_id = auth('api')->id(); // 07-nov: el del token, no el de la URL (ver listTableroMisCasosPendientes)
+
+    //         $data = VistaMisCasos::where(function ($query) use ($user_id) {
+    //             $query->where('id_usuario_miembro', $user_id);
+    //         })
+    //             ->where($tipo_campo, 'ILIKE', '%' . $valor . '%')
+    //             ->with(['estadodos'])
+    //             ->whereHas('estadodos', function ($query) {
+    //                 $query->where('nombre', 'TERMINADO');
+    //             })
+    //             ->get();
+
+    //         $log->logInfo(TableroController::class, 'Se listo con exito los casos terminados para el tablero mis casos por campo: ' . $tipo_campo . ', valor: ' . $valor . ', user_id: ' . $user_id);
+
+    //         return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
+    //     } catch (Exception $e) {
+    //         $log->logError(TableroController::class, 'Error al listar los casos terminados para el tablero mis casos por campo, user_id: ' . $user_id, $e);
+
+    //         return response()->json(RespuestaApi::returnResultado('error', 'Error', $e));
+    //     }
+    // }
+
+    // public function listTableroMisCasosRechazadosPorCampo($tipo_campo, $valor, $user_id)
+    // {
+    //     $log = new Funciones();
+    //     try {
+    //         $user_id = auth('api')->id(); // 07-nov: el del token, no el de la URL (ver listTableroMisCasosPendientes)
+
+    //         $data = VistaMisCasos::where(function ($query) use ($user_id) {
+    //             $query->where('id_usuario_miembro', $user_id);
+    //         })
+    //             ->where($tipo_campo, 'ILIKE', '%' . $valor . '%')
+    //             ->with(['estadodos'])
+    //             ->whereHas('estadodos', function ($query) {
+    //                 $query->where('nombre', 'Rechazado');
+    //             })
+    //             ->get();
+
+    //         $log->logInfo(TableroController::class, 'Se listo con exito los casos rechazados para el tablero mis casos por campo: ' . $tipo_campo . ', valor: ' . $valor . ', user_id: ' . $user_id);
+
+    //         return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
+    //     } catch (Exception $e) {
+    //         $log->logError(TableroController::class, 'Error al listar los casos rechazados para el tablero mis casos por campo, user_id: ' . $user_id, $e);
+
+    //         return response()->json(RespuestaApi::returnResultado('error', 'Error', $e));
+    //     }
+    // }
+    // // ?END filtros por campo específico
+
+    // 9-dic: Mis Casos paginado: los casos donde el usuario del token es miembro, una pestaña a la vez
+    // (crm.fn_mis_casos_listar_paginado). tamanio = 0 es el Excel: todo lo filtrado, con tope. Reemplaza a los 6 de arriba.
+    public function listarMisCasos(Request $request)
     {
         $log = new Funciones();
+        $userId = auth('api')->id();
         try {
-            // 07-nov: "Mis casos" son los del usuario del token; el {user_id} de la URL se ignora (solo lo manda
-            // tablero-mis-casos con el id propio; ninguna pantalla de administrador la usa para ver a otro)
-            $user_id = auth('api')->id();
+            $pagina = max((int) $request->query('pagina', 1), 1);
+            $tamanio = (int) $request->query('tamanio', 10);
+            if ($tamanio <= 0 || $tamanio > self::TOPE_EXCEL_MIS_CASOS) {
+                $tamanio = self::TOPE_EXCEL_MIS_CASOS;
+            }
 
-            $fechaInicio = Carbon::parse($fechaInicio)->startOfDay(); // Opcional: incluye todo el día
-            $fechaFin = Carbon::parse($fechaFin)->endOfDay();         // Opcional: incluye todo el día
+            // Por campo no cuentan las fechas, como antes; las fechas van por día completo
+            $campo = in_array($request->query('campo'), ['identificacion', 'cliente_caso', 'caso_id'], true) ? $request->query('campo') : null;
+            $desde = $campo || !$request->query('desde') ? null : Carbon::parse($request->query('desde'))->toDateString();
+            $hasta = $campo || !$request->query('hasta') ? null : Carbon::parse($request->query('hasta'))->toDateString();
 
-            $data = VistaMisCasos::where(function ($query) use ($user_id) {
-                $query->where('id_usuario_miembro', $user_id);
-            })
-                ->whereBetween('fecha_inicio', [$fechaInicio, $fechaFin])
-                // ->with(['miembros.usuario.departamento', 'estadodos'])
-                ->with(['estadodos'])
-                ->whereHas('estadodos', function ($query) {
-                    $query->whereNotIn('nombre', ['TERMINADO', 'Rechazado']);
-                })
-                ->get();
+            $registros = DB::select('SELECT * FROM crm.fn_mis_casos_listar_paginado(?, ?, ?, ?, ?, ?, ?, ?, ?)', [
+                $userId,
+                (string) $request->query('pestana', 'EJECUCION'),
+                $desde,
+                $hasta,
+                $campo,
+                $campo ? trim((string) $request->query('valor', '')) : null,
+                trim((string) $request->query('busqueda', '')),
+                $pagina,
+                $tamanio,
+            ]);
 
-            $log->logInfo(TableroController::class, 'Se listo con exito los casos para el tablero mis casos, con el user_id: ' . $user_id);
+            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', [
+                'registros' => $registros,
+                'total' => (int) ($registros[0]->total_registros ?? 0),
+                'pagina' => $pagina,
+                'tamanio' => $tamanio,
+            ]));
+        } catch (\Throwable $th) {
+            $log->logError(TableroController::class, 'Error al listar Mis Casos, user_id: ' . $userId, $th);
 
-            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
-        } catch (Exception $e) {
-            $log->logError(TableroController::class, 'Error al listar los casos para el tablero mis casos, con el user_id: ' . $user_id, $e);
-
-            return response()->json(RespuestaApi::returnResultado('error', 'Error', $e));
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron listar los casos', $th->getMessage()));
         }
     }
-
-    public function listTableroMisCasosTerminados($fechaInicio, $fechaFin, $user_id)
-    {
-        $log = new Funciones();
-        try {
-            $user_id = auth('api')->id(); // 07-nov: el del token, no el de la URL (ver listTableroMisCasosPendientes)
-
-            $fechaInicio = Carbon::parse($fechaInicio)->startOfDay(); // Opcional: incluye todo el día
-            $fechaFin = Carbon::parse($fechaFin)->endOfDay();         // Opcional: incluye todo el día
-
-            $data = VistaMisCasos::where(function ($query) use ($user_id) {
-                $query->where('id_usuario_miembro', $user_id);
-            })
-                ->whereBetween('fecha_inicio', [$fechaInicio, $fechaFin])
-                //->with(['miembros.usuario.departamento', 'estadodos'])
-                ->with(['estadodos'])
-                ->whereHas('estadodos', function ($query) {
-                    $query->where('nombre', 'TERMINADO');
-                })
-                ->get();
-
-            $log->logInfo(TableroController::class, 'Se listo con exito los casos para el tablero mis casos, con el user_id: ' . $user_id);
-
-            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
-        } catch (Exception $e) {
-            $log->logError(TableroController::class, 'Error al listar los casos para el tablero mis casos, con el user_id: ' . $user_id, $e);
-
-            return response()->json(RespuestaApi::returnResultado('error', 'Error', $e));
-        }
-    }
-
-    public function listTableroMisCasosRechazados($fechaInicio, $fechaFin, $user_id)
-    {
-        $log = new Funciones();
-        try {
-            $user_id = auth('api')->id(); // 07-nov: el del token, no el de la URL (ver listTableroMisCasosPendientes)
-
-            $fechaInicio = Carbon::parse($fechaInicio)->startOfDay(); // Opcional: incluye todo el día
-            $fechaFin = Carbon::parse($fechaFin)->endOfDay();         // Opcional: incluye todo el día
-
-            $data = VistaMisCasos::where(function ($query) use ($user_id) {
-                $query->where('id_usuario_miembro', $user_id);
-            })
-                ->whereBetween('fecha_inicio', [$fechaInicio, $fechaFin])
-                //->with(['miembros.usuario.departamento', 'estadodos'])
-                ->with(['estadodos'])
-                ->whereHas('estadodos', function ($query) {
-                    $query->where('nombre', 'Rechazado');
-                })
-                ->get();
-
-            $log->logInfo(TableroController::class, 'Se listo con exito los casos para el tablero mis casos, con el user_id: ' . $user_id);
-
-            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
-        } catch (Exception $e) {
-            $log->logError(TableroController::class, 'Error al listar los casos para el tablero mis casos, con el user_id: ' . $user_id, $e);
-
-            return response()->json(RespuestaApi::returnResultado('error', 'Error', $e));
-        }
-    }
-    // ?END filtros por fechas
-
-
-
-    // ?START filtros por campo específico
-    public function listTableroMisCasosPendientesPorCampo($tipo_campo, $valor, $user_id)
-    {
-        $log = new Funciones();
-        try {
-            $user_id = auth('api')->id(); // 07-nov: el del token, no el de la URL (ver listTableroMisCasosPendientes)
-
-            $data = VistaMisCasos::where(function ($query) use ($user_id) {
-                $query->where('id_usuario_miembro', $user_id);
-            })
-                ->where($tipo_campo, 'ILIKE', '%' . $valor . '%')
-                ->with(['estadodos'])
-                ->whereHas('estadodos', function ($query) {
-                    $query->whereNotIn('nombre', ['TERMINADO', 'Rechazado']);
-                })
-                ->get();
-
-            $log->logInfo(TableroController::class, 'Se listo con exito los casos para el tablero mis casos por campo: ' . $tipo_campo . ', valor: ' . $valor . ', user_id: ' . $user_id);
-
-            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
-        } catch (Exception $e) {
-            $log->logError(TableroController::class, 'Error al listar los casos para el tablero mis casos por campo, user_id: ' . $user_id, $e);
-
-            return response()->json(RespuestaApi::returnResultado('error', 'Error', $e));
-        }
-    }
-
-    public function listTableroMisCasosTerminadosPorCampo($tipo_campo, $valor, $user_id)
-    {
-        $log = new Funciones();
-        try {
-            $user_id = auth('api')->id(); // 07-nov: el del token, no el de la URL (ver listTableroMisCasosPendientes)
-
-            $data = VistaMisCasos::where(function ($query) use ($user_id) {
-                $query->where('id_usuario_miembro', $user_id);
-            })
-                ->where($tipo_campo, 'ILIKE', '%' . $valor . '%')
-                ->with(['estadodos'])
-                ->whereHas('estadodos', function ($query) {
-                    $query->where('nombre', 'TERMINADO');
-                })
-                ->get();
-
-            $log->logInfo(TableroController::class, 'Se listo con exito los casos terminados para el tablero mis casos por campo: ' . $tipo_campo . ', valor: ' . $valor . ', user_id: ' . $user_id);
-
-            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
-        } catch (Exception $e) {
-            $log->logError(TableroController::class, 'Error al listar los casos terminados para el tablero mis casos por campo, user_id: ' . $user_id, $e);
-
-            return response()->json(RespuestaApi::returnResultado('error', 'Error', $e));
-        }
-    }
-
-    public function listTableroMisCasosRechazadosPorCampo($tipo_campo, $valor, $user_id)
-    {
-        $log = new Funciones();
-        try {
-            $user_id = auth('api')->id(); // 07-nov: el del token, no el de la URL (ver listTableroMisCasosPendientes)
-
-            $data = VistaMisCasos::where(function ($query) use ($user_id) {
-                $query->where('id_usuario_miembro', $user_id);
-            })
-                ->where($tipo_campo, 'ILIKE', '%' . $valor . '%')
-                ->with(['estadodos'])
-                ->whereHas('estadodos', function ($query) {
-                    $query->where('nombre', 'Rechazado');
-                })
-                ->get();
-
-            $log->logInfo(TableroController::class, 'Se listo con exito los casos rechazados para el tablero mis casos por campo: ' . $tipo_campo . ', valor: ' . $valor . ', user_id: ' . $user_id);
-
-            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
-        } catch (Exception $e) {
-            $log->logError(TableroController::class, 'Error al listar los casos rechazados para el tablero mis casos por campo, user_id: ' . $user_id, $e);
-
-            return response()->json(RespuestaApi::returnResultado('error', 'Error', $e));
-        }
-    }
-    // ?END filtros por campo específico
     // !END EndPoint para la tabla o pantalla de MIS CASOS
     //
 
