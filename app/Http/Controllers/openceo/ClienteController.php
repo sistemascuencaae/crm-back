@@ -929,4 +929,23 @@ class ClienteController extends Controller
             return response()->json(RespuestaApi::returnResultado('error', 'Error al guardar el canal', $e->getMessage()));
         }
     }
+
+    public function validarIdentificacion(Request $request)
+    {
+        $validator = Validator::make($request->all(), ['identificacion' => 'required|string']);
+        if ($validator->fails()) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Ingrese la identificación.', null));
+        }
+
+        $identificacion = trim((string) $request->input('identificacion'));
+        $tipo = strlen($identificacion) === 13 ? 2 : 1;
+
+        try {
+            $fila = DB::selectOne('SELECT crm.fn_validar_identificacion_ecuador(?, ?) AS valida', [$identificacion, $tipo]);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se validó con éxito', ['valida' => (bool) $fila->valida]));
+        } catch (\Throwable $e) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo validar la identificación.', null));
+        }
+    }
 }

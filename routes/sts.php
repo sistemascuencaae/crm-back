@@ -10,12 +10,8 @@ use Illuminate\Support\Facades\Route;
 Route::group(["prefix" => "sts", 'middleware' => ['jwt.auth', 'usuario.activo']], function ($router) {
     // CLIENTE DYNAMO: el proveedor pide el link firmado con sus credenciales
     Route::post('/generarLinkFormulario', [DynamoClienteController::class, 'generarLinkFormulario']);
-    // CLIENTE DYNAMO: listado de clientes con su corredor (filtro opcional por corredor)
-    Route::post('/listClientesCorredor', [DynamoClienteController::class, 'listClientesCorredor']);
     // CLIENTE DYNAMO: envia un correo con la cuenta secundaria multinivel (smtp2)
     Route::post('/send_emailMultinivel', [EmailController::class, 'send_emailMultinivel']);
-    // Listado de clientes de un corredor especifico
-    Route::post('/listCorredorClientePaginado', [DynamoClienteController::class, 'listCorredorClientePaginado']);
 
     // ARCHIVOS
     Route::post('/addArchivos', [ArchivoCorredorController::class, 'addArchivos']);
@@ -25,6 +21,11 @@ Route::group(["prefix" => "sts", 'middleware' => ['jwt.auth', 'usuario.activo']]
     // CONSULTA DE CLIENTES A PROVEEDORES EXTERNOS (GaranCheck) hecha por un corredor:
     // guarda la consulta y vincula al cliente con el corredor (tipo_corredor = 2).
     Route::post('/consultas/cliente', [ConsultasController::class, 'consultarClienteCorredor']);
+
+    // CLIENTE DYNAMO: listado de clientes con su corredor (filtro opcional por corredor)
+    Route::post('/listClientesCorredor', [DynamoClienteController::class, 'listClientesCorredor'])->middleware('throttle:5,1,sts-clientes-corredor');
+    // Listado de clientes de un corredor especifico
+    Route::post('/listCorredorClientePaginado', [DynamoClienteController::class, 'listCorredorClientePaginado'])->middleware('throttle:5,1,sts-corredor-paginado');
 });
 
 // Rutas PÚBLICAS del formulario Dynamo (sin login).

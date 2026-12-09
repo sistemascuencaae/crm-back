@@ -1741,6 +1741,8 @@ Route::group(["prefix" => "openceo", 'middleware' => ['jwt.auth', 'usuario.activ
     Route::get('/listarClientesDynamo', [Cliente2Controller::class, 'listar']);
     Route::get('/solicitudCreditoCliente/{cliId}', [Cliente2Controller::class, 'solicitudCredito']);
     Route::get('/buscarClienteIdentificacion', [Cliente2Controller::class, 'buscarPorIdentificacion']);
+    // 08-dic: solo dice si la cédula o el RUC es válido (campo IDENTIFICACION de los formularios)
+    Route::get('/validarIdentificacion', [Cliente2Controller::class, 'validarIdentificacion']);
     Route::get('/clienteAuditoria', [Cliente2Controller::class, 'clienteAuditoria']);
     Route::get('/clienteSolicitudCreditoHistorial', [Cliente2Controller::class, 'solicitudCreditoHistorial']);
     Route::get('/direccionesHistoricoCliente', [Cliente2Controller::class, 'direccionesHistorico']);

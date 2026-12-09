@@ -34,6 +34,8 @@ class TipoCasoController extends Controller
             'requiere_calificacion' => 'sometimes|boolean',
             // 19-nov: el switch "Pide precalifica"
             'requiere_precalifica' => 'sometimes|boolean',
+            // 8-dic: el switch "Crear el caso al actualizar el cliente"
+            'crear_caso_al_actualizar_cliente' => 'sometimes|boolean',
         ], [
             'boolean' => 'El valor de :attribute debe ser sí o no.',
         ], [
@@ -42,6 +44,7 @@ class TipoCasoController extends Controller
             'cotiza_tarjeta' => 'Tarjeta de crédito',
             'requiere_calificacion' => 'Pide calificación',
             'requiere_precalifica' => 'Pide precalifica',
+            'crear_caso_al_actualizar_cliente' => 'Crear el caso al actualizar el cliente',
         ]);
 
         return $validator->fails() ? $validator->errors()->first() : null;
@@ -174,6 +177,7 @@ class TipoCasoController extends Controller
             // $resultado = TipoCaso::where('tab_id', $tab_id)->where('estado', true)->orderBy('id', 'DESC')->get();
 
             $resultado = TipoCasoTablero::where('tab_id', $tab_id)
+            ->whereHas('tipo_caso', fn ($q) => $q->where('estado', true))
             ->with('tipo_caso')
             ->orderBy('id', 'DESC')
             ->get();
