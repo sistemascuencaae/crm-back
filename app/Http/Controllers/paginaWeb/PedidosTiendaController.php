@@ -4,6 +4,8 @@ namespace App\Http\Controllers\paginaWeb;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\RespuestaApi;
+use App\Support\CorreosPedido;
+use App\Support\RastreoTransportista;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -30,7 +32,8 @@ class PedidosTiendaController extends Controller
         'CAMPO_REQUERIDO'         => 'Este dato es obligatorio.',
         'CAMPO_LARGO'             => 'Máximo %s caracteres.',
         'CAMPO_INVALIDO'          => 'El valor no es válido.',
-        'TELEFONO_INVALIDO'       => 'Escribe un teléfono válido (09XXXXXXXX).',
+        'TELEFONO_INVALIDO'       => 'Escribe un celular válido (09XXXXXXXX).',
+        'PARROQUIA_INVALIDA'      => 'Elige la provincia, la ciudad y la parroquia de la lista.',
         'IDENTIFICACION_INVALIDA' => 'La cédula o RUC no es válida.',
         'PEDIDO_NO_EXISTE'        => 'No encontramos ese pedido.',
         'PEDIDO_NO_POR_PAGAR'     => 'Este pedido ya no se puede pagar.',
@@ -51,7 +54,22 @@ class PedidosTiendaController extends Controller
         }
     }
 
-    // POST public/pagina-web/pedidos   {entrega: {nombre, identificacion, telefono, provincia, ciudad, direccion, referencia}, total_esperado}
+    // GET public/pagina-web/pedidos/ubicaciones → [{id, nombre, ciudades: [{id, nombre, parroquias: [{id, nombre}]}]}]
+    // El catálogo para los combos Provincia → Ciudad → Parroquia del checkout (ecommerce.fn_pedido_ubicaciones)
+    public function ubicaciones()
+    {
+        try {
+            $u = json_decode(DB::selectOne('SELECT ecommerce.fn_pedido_ubicaciones() AS u')->u, true);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Ubicaciones', $u));
+        } catch (QueryException $e) {
+            return $this->error($e, 'No se pudieron cargar las provincias');
+        }
+    }
+
+    // POST public/pagina-web/pedidos   (el intento de compra: todavía sin número; el número se asigna al pagar)
+    //   {entrega: {nombres, apellidos, identificacion, telefono, parroquia_id, calle_principal,
+    //                                   calle_secundaria, referencia}, total_esperado}
     // Crea el pedido POR_PAGAR desde el carrito → {ped_id, numero, total}
     public function crear(Request $request)
     {
@@ -75,7 +93,8 @@ class PedidosTiendaController extends Controller
     }
 
     // POST public/pagina-web/pedidos/{id}/pago-simulado   {aprobado: true | false}
-    // Imita la respuesta de la pasarela. Aprobado → PAGADO (y lo comprado sale del carrito); rechazado → sigue por pagar.
+    // Imita la respuesta de la pasarela. Aprobado → PAGADO con su número (lo comprado sale del carrito y sale el correo
+    // "Gracias por tu compra"); rechazado → sigue por pagar.
     public function pagoSimulado(Request $request, int $pedId)
     {
         if (!config('tienda.pago_simulado')) {
@@ -97,6 +116,8 @@ class PedidosTiendaController extends Controller
                 return response()->json(['code' => 500] + RespuestaApi::returnResultado('error', 'El pago fue rechazado. Puedes intentarlo de nuevo.', null)
                     + ['codigo' => 'PAGO_RECHAZADO', 'campo' => null]);
             }
+
+            CorreosPedido::enviarPendientes($pedId);
 
             return response()->json(RespuestaApi::returnResultado('success', '¡Pago confirmado! Gracias por tu compra.', $this->detalle($request, $pedId)));
         } catch (QueryException $e) {
@@ -135,6 +156,47 @@ class PedidosTiendaController extends Controller
             return response()->json(RespuestaApi::returnResultado('success', 'Pedido ' . $pedido['numero'], $pedido));
         } catch (QueryException $e) {
             return $this->error($e, 'No se pudo cargar el pedido');
+        }
+    }
+
+    // GET public/pagina-web/pedidos/{id}/rastreo → el movimiento del envío que publica la transportista:
+    //   {disponible, estado_actual, origen, destino, movimientos: [{estado, fecha, detalle}], consultado_en, url}
+    // disponible = false: no hay nada que mostrar (sin despachar, transportista sin lector o su página no se pudo leer):
+    // la tienda deja solo el enlace. La lectura se guarda 30 minutos (ecommerce.pedidos_rastreos); si la página falla se
+    // muestra la última que hubo.
+    public function rastreo(Request $request, int $pedId)
+    {
+        try {
+            $r = json_decode(DB::selectOne('SELECT ecommerce.fn_pedido_rastreo_ver(?::jsonb) AS r', [json_encode([
+                'ped_id' => $pedId, 'clw_id' => $this->clwId($request),
+            ])])->r, true);
+
+            $datos = $r['datos'];
+            $consultadoEn = $r['consultado_en'];
+            if ($r['lector'] !== null && !$r['vigente']) {
+                $leido = RastreoTransportista::leer($r['lector'], $r['url']);
+                if ($leido !== null) {
+                    // Si la lectura dice "en reparto" o "entregado", la base cambia el pedido y anota su correo
+                    DB::selectOne('SELECT ecommerce.fn_pedido_rastreo_guardar(?::jsonb)', [json_encode([
+                        'ped_id' => $pedId, 'guia' => $r['guia'], 'datos' => $leido,
+                    ], JSON_UNESCAPED_UNICODE)]);
+                    CorreosPedido::enviarPendientes($pedId);
+                    $datos = $leido;
+                    $consultadoEn = now()->toIso8601String();
+                }
+            }
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Movimiento del envío', [
+                'disponible'    => $datos !== null,
+                'estado_actual' => $datos['estado_actual'] ?? null,
+                'origen'        => $datos['origen'] ?? null,
+                'destino'       => $datos['destino'] ?? null,
+                'movimientos'   => $datos['movimientos'] ?? [],
+                'consultado_en' => $datos !== null ? $consultadoEn : null,
+                'url'           => $r['url'],
+            ]));
+        } catch (QueryException $e) {
+            return $this->error($e, 'No se pudo consultar el movimiento del envío');
         }
     }
 

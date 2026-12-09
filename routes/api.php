@@ -362,9 +362,11 @@ Route::prefix('public/pagina-web/carrito')->middleware('throttle:120,1,carrito')
 // (solo con TIENDA_PAGO_SIMULADO=true en el .env; nunca en producción).
 Route::prefix('public/pagina-web/pedidos')->middleware(['cliente.sesion', 'throttle:60,1,pedidos'])->group(function () {
     Route::get('checkout', [PedidosTiendaController::class, 'checkout']);
+    Route::get('ubicaciones', [PedidosTiendaController::class, 'ubicaciones']);
     Route::get('/', [PedidosTiendaController::class, 'listar']);
     Route::post('/', [PedidosTiendaController::class, 'crear'])->middleware('throttle:10,1,pedidos-crear');
     Route::get('{id}', [PedidosTiendaController::class, 'ver'])->whereNumber('id');
+    Route::get('{id}/rastreo', [PedidosTiendaController::class, 'rastreo'])->whereNumber('id')->middleware('throttle:20,1,pedidos-rastreo');
     Route::post('{id}/pago-simulado', [PedidosTiendaController::class, 'pagoSimulado'])->whereNumber('id')->middleware('throttle:10,1,pedidos-pago');
 });
 Route::get('public/pagina-web/imagenes/{nombre}', [ArchivosTiendaController::class, 'verImagen'])
@@ -2481,7 +2483,7 @@ Route::group(["prefix" => "ecommerce", 'middleware' => ['jwt.auth', 'usuario.act
     Route::get('/listPedidos', [PedidoController::class, 'listar']);
     Route::get('/catalogosPedidos', [PedidoController::class, 'catalogos']);
     Route::get('/getPedido/{id}', [PedidoController::class, 'buscar'])->whereNumber('id');
-    Route::post('/prepararPedido/{id}', [PedidoController::class, 'preparar'])->whereNumber('id');
+    Route::post('/confirmarPedido/{id}', [PedidoController::class, 'confirmar'])->whereNumber('id');
     Route::post('/despacharPedido/{id}', [PedidoController::class, 'despachar'])->whereNumber('id');
     Route::post('/entregarPedido/{id}', [PedidoController::class, 'entregar'])->whereNumber('id');
     Route::post('/anularPedido/{id}', [PedidoController::class, 'anular'])->whereNumber('id');

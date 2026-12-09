@@ -59,6 +59,13 @@ class Kernel extends ConsoleKernel
             ->withoutOverlapping()
             ->appendOutputTo(storage_path('logs/tienda-anular-pedidos.log'));
 
+        // Seguimiento de los pedidos despachados: lee la página de rastreo de la transportista (la base decide si pasan a
+        // "En reparto" o "Entregado") y envía los correos del pedido que falten. Cada hora, a los 15 minutos.
+        $schedule->command('tienda:seguimiento-pedidos')
+            ->cron('15 * * * *')
+            ->withoutOverlapping()
+            ->appendOutputTo(storage_path('logs/tienda-seguimiento-pedidos.log'));
+
         // Precios de la tienda: copia la vista oficial del ERP a ecommerce.precios_erp cada 10 minutos.
         $schedule->command('tienda:refrescar-precios')
             ->everyTenMinutes()

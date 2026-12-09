@@ -4,16 +4,18 @@ namespace App\Http\Controllers\ecommerce;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\RespuestaApi;
+use App\Support\CorreosPedido;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
-// Pedidos de la tienda desde el CRM (Ecommerce > Pedidos): listar, ver, preparar, despachar (transportista + guía),
-// entregar y anular. Por ahora vendemos y despachamos nosotros (sin proveedores). Las reglas viven en
-// ecommerce.fn_pedido_* (database/sql/pedidos.sql): validan el estado, guardan y auditan (módulo PEDIDOS).
-// Cada escritura manda {datos, auditoria} (estándar de Clientes).
+// Pedidos de la tienda desde el CRM (Ecommerce > Pedidos): solo los pagados. Listar (con el aviso de los que esperan
+// confirmación), ver, aceptar (confirmar), despachar (transportista + guía), entregar y rechazar. Por ahora vendemos y
+// despachamos nosotros (sin proveedores). Las reglas viven en ecommerce.fn_pedido_* (database/sql/pedidos*.sql):
+// validan el estado, guardan, auditan (módulo PEDIDOS) y anotan los correos al cliente, que se envían después de cada
+// acción (App\Support\CorreosPedido). Cada escritura manda {datos, auditoria} (estándar de Clientes).
 class PedidoController extends Controller
 {
     // Código que lanza la función PG -> mensaje para el usuario. %s: el número del código (largo máximo)
@@ -26,17 +28,20 @@ class PedidoController extends Controller
         'GUIA_INVALIDA'          => 'Solo letras, números y guion (4 a 40).',
     ];
 
-    // Estados del pedido para el filtro del CRM (los mismos de ck_pedidos_estado)
+    // Filtro de la lista: los estados de un pedido pagado (ck_pedidos_estado sin POR_PAGAR, que el CRM no ve) y
+    // SIN_CONFIRMAR (Recibidos hace más de ecommerce.fn_pedido_horas_sin_confirmar() horas)
     private const ESTADOS = [
-        ['id' => 'POR_PAGAR', 'label' => 'Por pagar'],
-        ['id' => 'PAGADO', 'label' => 'Pagado'],
-        ['id' => 'EN_PREPARACION', 'label' => 'En preparación'],
+        ['id' => 'SIN_CONFIRMAR', 'label' => 'Sin confirmar (atrasados)'],
+        ['id' => 'PAGADO', 'label' => 'Recibido'],
+        ['id' => 'CONFIRMADO', 'label' => 'Confirmado'],
         ['id' => 'DESPACHADO', 'label' => 'Despachado'],
+        ['id' => 'EN_REPARTO', 'label' => 'En reparto'],
         ['id' => 'ENTREGADO', 'label' => 'Entregado'],
-        ['id' => 'ANULADO', 'label' => 'Anulado'],
+        ['id' => 'ANULADO', 'label' => 'Rechazado'],
     ];
 
-    // GET ecommerce/listPedidos?busqueda=&estado=&pagina=1&tamanio=20   → {registros, total, pagina, tamanio}
+    // GET ecommerce/listPedidos?busqueda=&estado=&pagina=1&tamanio=20   → {registros, total, pagina, tamanio, resumen}
+    // resumen: {sin_confirmar, horas} para el aviso de arriba de la lista
     public function listar(Request $request)
     {
         try {
@@ -52,6 +57,7 @@ class PedidoController extends Controller
                 'total'     => (int) ($registros[0]->total_registros ?? 0),
                 'pagina'    => $pagina,
                 'tamanio'   => $tamanio,
+                'resumen'   => json_decode(DB::selectOne('SELECT ecommerce.fn_pedido_resumen_crm() AS r')->r, true),
             ]));
         } catch (QueryException $e) {
             return $this->error($e, 'No se pudieron listar los pedidos');
@@ -88,28 +94,31 @@ class PedidoController extends Controller
         }
     }
 
-    // POST ecommerce/prepararPedido/{id}   PAGADO → EN_PREPARACION
-    public function preparar(Request $request, int $pedId)
+    // POST ecommerce/confirmarPedido/{id}   Recibido (PAGADO) → CONFIRMADO ("Aceptar pedido"; sin correo al cliente)
+    public function confirmar(Request $request, int $pedId)
     {
-        return $this->escribir('fn_pedido_preparar', $request, $pedId, [], 'Pedido en preparación', 'Error al preparar el pedido');
+        return $this->escribir('fn_pedido_confirmar', $request, $pedId, [], 'Pedido aceptado', 'Error al aceptar el pedido');
     }
 
-    // POST ecommerce/despacharPedido/{id}   {tra_id, guia}   → DESPACHADO (ya despachado: corrige la transportista o la guía)
+    // POST ecommerce/despacharPedido/{id}   {tra_id, guia}   CONFIRMADO → DESPACHADO (correo "Tu paquete ha sido enviado").
+    // Ya despachado o en reparto: corrige la transportista o la guía
     public function despachar(Request $request, int $pedId)
     {
         return $this->escribir('fn_pedido_despachar', $request, $pedId, $request->only(['tra_id', 'guia']), 'Pedido despachado', 'Error al despachar el pedido');
     }
 
-    // POST ecommerce/entregarPedido/{id}   DESPACHADO → ENTREGADO
+    // POST ecommerce/entregarPedido/{id}   DESPACHADO / EN_REPARTO → ENTREGADO (correo "Tu paquete fue entregado"). Con
+    // Servientrega lo hace solo el seguimiento automático; el botón queda por si acaso
     public function entregar(Request $request, int $pedId)
     {
         return $this->escribir('fn_pedido_entregar', $request, $pedId, [], 'Pedido entregado', 'Error al marcar el pedido como entregado');
     }
 
-    // POST ecommerce/anularPedido/{id}   {motivo}   (solo si no está despachado)
+    // POST ecommerce/anularPedido/{id}   {motivo}   Rechaza el pedido: solo Recibido o Confirmado (con guía ya no). Correo
+    // al cliente con el motivo; la devolución del dinero se hace fuera del sistema
     public function anular(Request $request, int $pedId)
     {
-        return $this->escribir('fn_pedido_anular', $request, $pedId, $request->only(['motivo']), 'Pedido anulado', 'Error al anular el pedido');
+        return $this->escribir('fn_pedido_anular', $request, $pedId, $request->only(['motivo']), 'Pedido rechazado', 'Error al rechazar el pedido');
     }
 
     // GET ecommerce/pedidoAuditoria?ped_id=&pagina=1&tamanio=10&busqueda=
@@ -150,6 +159,9 @@ class PedidoController extends Controller
                 ['ped_id' => $pedId] + $datos + ['auditoria' => $this->contextoAuditoriaForense($request)],
                 JSON_UNESCAPED_UNICODE
             )])->id;
+
+            // Los correos que la acción dejó anotados (si uno falla, la acción ya quedó; se reintenta cada hora)
+            CorreosPedido::enviarPendientes((int) $id);
 
             return response()->json(RespuestaApi::returnResultado('success', $mensaje, ['ped_id' => (int) $id]));
         } catch (QueryException $e) {
