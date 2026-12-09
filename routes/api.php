@@ -217,6 +217,7 @@ use App\Http\Controllers\ecommerce\SucursalesController;
 use App\Http\Controllers\ServidorController;
 use App\Http\Controllers\formulario\EmpresaController;
 use App\Http\Controllers\ecommerce\ClientesWebController;
+use App\Http\Controllers\ecommerce\PedidoController;
 use App\Http\Controllers\ecommerce\DecoracionesController;
 use App\Http\Controllers\paginaWeb\DecoracionesTiendaController;
 use App\Http\Controllers\ecommerce\VentanasEmergentesController;
@@ -229,6 +230,7 @@ use App\Http\Controllers\paginaWeb\ArchivosTiendaController;
 use App\Http\Controllers\paginaWeb\CategoriasTiendaController;
 use App\Http\Controllers\paginaWeb\ClientesTiendaController;
 use App\Http\Controllers\paginaWeb\CarritoTiendaController;
+use App\Http\Controllers\paginaWeb\PedidosTiendaController;
 use App\Http\Controllers\paginaWeb\DocumentosTiendaController;
 use App\Http\Controllers\paginaWeb\FooterTiendaController;
 use App\Http\Controllers\paginaWeb\ProductoDetalleController;
@@ -354,6 +356,16 @@ Route::prefix('public/pagina-web/carrito')->middleware('throttle:120,1,carrito')
         Route::delete('lineas/{proId}', [CarritoTiendaController::class, 'quitar'])->whereNumber('proId');
     });
     Route::post('unir', [CarritoTiendaController::class, 'unir'])->middleware('cliente.sesion');
+});
+
+// PÁGINA WEB (tienda): checkout y pedidos del cliente (siempre con sesión). El pago es simulado mientras no hay pasarela
+// (solo con TIENDA_PAGO_SIMULADO=true en el .env; nunca en producción).
+Route::prefix('public/pagina-web/pedidos')->middleware(['cliente.sesion', 'throttle:60,1,pedidos'])->group(function () {
+    Route::get('checkout', [PedidosTiendaController::class, 'checkout']);
+    Route::get('/', [PedidosTiendaController::class, 'listar']);
+    Route::post('/', [PedidosTiendaController::class, 'crear'])->middleware('throttle:10,1,pedidos-crear');
+    Route::get('{id}', [PedidosTiendaController::class, 'ver'])->whereNumber('id');
+    Route::post('{id}/pago-simulado', [PedidosTiendaController::class, 'pagoSimulado'])->whereNumber('id')->middleware('throttle:10,1,pedidos-pago');
 });
 Route::get('public/pagina-web/imagenes/{nombre}', [ArchivosTiendaController::class, 'verImagen'])
     ->where('nombre', '[A-Za-z0-9]+\.(jpg|jpeg|png|webp)');
@@ -2458,6 +2470,16 @@ Route::group(["prefix" => "ecommerce", 'middleware' => ['jwt.auth', 'usuario.act
     Route::post('/activoClienteWeb/{id}', [ClientesWebController::class, 'cambiarActivo'])->whereNumber('id');
     Route::post('/desbloquearClienteWeb/{id}', [ClientesWebController::class, 'desbloquear'])->whereNumber('id');
     Route::get('/clienteWebAuditoria', [ClientesWebController::class, 'auditoria']);
+
+    // Pedidos de la tienda: preparar, despachar (transportista + guía), entregar y anular
+    Route::get('/listPedidos', [PedidoController::class, 'listar']);
+    Route::get('/catalogosPedidos', [PedidoController::class, 'catalogos']);
+    Route::get('/getPedido/{id}', [PedidoController::class, 'buscar'])->whereNumber('id');
+    Route::post('/prepararPedido/{id}', [PedidoController::class, 'preparar'])->whereNumber('id');
+    Route::post('/despacharPedido/{id}', [PedidoController::class, 'despachar'])->whereNumber('id');
+    Route::post('/entregarPedido/{id}', [PedidoController::class, 'entregar'])->whereNumber('id');
+    Route::post('/anularPedido/{id}', [PedidoController::class, 'anular'])->whereNumber('id');
+    Route::get('/pedidoAuditoria', [PedidoController::class, 'auditoria']);
 
     // Decoraciones de temporada del inicio de la tienda (nieve, confeti, corazones)
     Route::get('/listDecoraciones', [DecoracionesController::class, 'listar']);
