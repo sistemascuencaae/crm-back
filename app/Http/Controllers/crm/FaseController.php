@@ -10,14 +10,26 @@ use App\Models\crm\CondicionesFaseMover;
 use App\Models\crm\Fase;
 use Carbon\Carbon;
 use Exception;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class FaseController extends Controller
 {
     // Casos por columna en cada carga del Kanban. Fijo en el servidor: para cambiarlo, solo aqui
     private const CASOS_POR_PAGINA = 10;
+    // 8-dic: casos que se listan en el aviso de por qué no se puede desactivar una fase (los más nuevos; el total va aparte)
+    private const TOPE_CASOS_BLOQUEO = 5000;
+    // 8-dic: códigos de crm.fn_fase_ordenar_tablero y crm.fn_fase_inactivar_validar
+    private const MENSAJES_ERROR_FASE = [
+        'TABLERO_NO_EXISTE' => 'El tablero no existe.',
+        'FASES_NO_COINCIDEN' => 'Las fases del tablero cambiaron; cierre y vuelva a abrir Ordenar fases.',
+        'FASE_REPETIDA' => 'Una fase está repetida.',
+        'FASE_NO_EXISTE' => 'La fase no existe.',
+        'REQUIERE_FASE' => 'Falta la fase.',
+    ];
     // Modo Lista: solo los tamaños del selector de la pantalla, y el tope del Excel
     private const TAMANIOS_LISTA = [10, 20, 30, 50, 100];
     private const TOPE_EXCEL_LISTA = 5000;
@@ -109,10 +121,24 @@ class FaseController extends Controller
         //$data = Fase::with('caso.user','caso.clienteCrm', 'caso.resumen', 'caso.tareas','caso.actividad')->where('tab_id',$tableroId)->get();
         $log = new Funciones();
         try {
+            $bloqueo = null;
 
-            $data = DB::transaction(function () use ($request) {
+            $data = DB::transaction(function () use ($request, &$bloqueo) {
                 $idFase = $request->input('id');
                 $faseUpd = Fase::find($idFase);
+
+                // 8-dic: antes de desactivar, la base revisa la BANDEJA, los casos y las fórmulas (y deja la fase bloqueada hasta guardar).
+                $estado = $request->input('estado');
+                $desactiva = $estado !== null && filter_var($estado, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) === false;
+                if ($faseUpd && $desactiva && $faseUpd->estado !== false) {
+                    $fila = DB::selectOne('SELECT crm.fn_fase_inactivar_validar(ARRAY[?]::integer[], ?) AS resultado', [(int) $idFase, self::TOPE_CASOS_BLOQUEO]);
+                    $validacion = json_decode($fila->resultado ?? 'null');
+                    if (!($validacion->puede ?? false)) {
+                        $bloqueo = $validacion;
+                        return null;
+                    }
+                }
+
                 $faseUpd->update([
                     "nombre" => $request->input('nombre'),
                     "descripcion" => $request->input('descripcion'),
@@ -136,18 +162,29 @@ class FaseController extends Controller
                     $faseUpd->cnd_mover_id = $condiDos->id;
                     $faseUpd->save();
                 }
-                $faseSave = Fase::with([
-                    'caso.req_caso',
-                    'condicionFaseMover'
-                ])->find($idFase);
-
+                // QUITADO 8-dic: traía todos los casos con sus requerimientos (Facturación: 126 MB) y la pantalla los descarta.
+                // $faseSave = Fase::with([
+                //     'caso.req_caso',
+                //     'condicionFaseMover'
+                // ])->find($idFase);
+                $faseSave = Fase::with('condicionFaseMover')->find($idFase);
 
                 return $faseSave;
             });
 
+            if ($bloqueo) {
+                $motivo = $bloqueo->fases[0]->motivo ?? 'No se puede desactivar la fase.';
+                $log->logInfo(FaseController::class, 'No se desactivó la fase ' . $request->input('id') . ': ' . $motivo);
+
+                return response()->json(RespuestaApi::returnResultado('error', $motivo, ['codigo' => 'FASE_NO_SE_PUEDE_DESACTIVAR', 'bloqueo' => $bloqueo]));
+            }
+
             $log->logInfo(FaseController::class, 'Se actualizo con exito la fase');
 
-            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con exito.', $data));
+            // 8-dic: la fase inactiva sale del tablero; el mensaje dice dónde reactivarla.
+            $mensaje = ($data && $data->estado === false) ? 'La fase quedó inactiva; para activarla use «Ordenar fases».' : 'Se listo con exito.';
+
+            return response()->json(RespuestaApi::returnResultado('success', $mensaje, $data));
         } catch (\Throwable $e) {
             $log->logError(FaseController::class, 'Error al actualizar la fase.', $e);
 
@@ -192,34 +229,82 @@ class FaseController extends Controller
         }
     }
 
+    // 8-dic: Ordenar fases. Body {tab_id, activas: [id, ...] en orden, inactivas: [id, ...]}, sin la BANDEJA.
+    // crm.fn_fase_ordenar_tablero guarda el orden y el estado; si una fase no se puede desactivar no cambia nada y
+    // devuelve el bloqueo (motivo, casos y fórmulas) para el aviso.
     public function actualizarOrdenFases(Request $request)
     {
         $log = new Funciones();
         try {
-            $listaFases = $request->all();
-            $fechaDesde = $request->input('filtroFechaDesde');
-            $fechaHasta = $request->input('filtroFechaHasta');
-            $id = DB::transaction(function () use ($listaFases) {
-                $tabId = 0;
-                foreach ($listaFases as $item) {
-                    $tabId = $item['tab_id'];
-                    $fase = Fase::find($item['id']);
-                    $fase->orden = $item['orden'];
-                    $fase->save();
+            $activas = $request->input('activas');
+            $inactivas = $request->input('inactivas');
+            $datos = [
+                'tab_id' => $request->input('tab_id'),
+                'activas' => is_array($activas) ? array_values($activas) : null,
+                'inactivas' => is_array($inactivas) ? array_values($inactivas) : null,
+                'tope_casos' => self::TOPE_CASOS_BLOQUEO,
+                'auditoria' => $this->contextoAuditoriaForense($request),
+            ];
+            $fila = DB::selectOne('SELECT crm.fn_fase_ordenar_tablero(?::jsonb) AS resultado', [json_encode($datos, JSON_UNESCAPED_UNICODE)]);
+            $resultado = json_decode($fila->resultado ?? 'null');
+
+            if (!($resultado->ok ?? false)) {
+                $log->logInfo(FaseController::class, 'Ordenar fases del tablero ' . $request->input('tab_id') . ': hay fases que no se pueden desactivar');
+
+                return response()->json(RespuestaApi::returnResultado('error', 'Hay fases que no se pueden desactivar.', ['codigo' => 'FASE_NO_SE_PUEDE_DESACTIVAR', 'bloqueo' => $resultado->bloqueo ?? null]));
+            }
+
+            $log->logInfo(FaseController::class, 'Se ordenaron las fases del tablero ' . $request->input('tab_id') . ' (' . ($resultado->cambiadas ?? 0) . ' cambiaron)');
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se guardó el orden de las fases.', $resultado));
+        } catch (QueryException $e) {
+            $mensajeBd = (string) ($e->errorInfo[2] ?? $e->getMessage());
+            foreach (self::MENSAJES_ERROR_FASE as $codigo => $mensaje) {
+                if (strpos($mensajeBd, $codigo) !== false) {
+                    return response()->json(RespuestaApi::returnResultado('error', $mensaje, ['codigo' => $codigo]));
                 }
+            }
+            $log->logError(FaseController::class, 'Error al actualizar el orden de las fases', $e);
 
-                return $tabId;
-            });
-            $data = $this->listarFases($id, $fechaDesde, $fechaHasta);
-
-            $log->logInfo(FaseController::class, 'Se actualizo con exito el orden de las fases');
-
-            return response()->json(RespuestaApi::returnResultado('success', 'Fase creada con exito', $data));
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo guardar el orden de las fases.', null));
         } catch (Exception $e) {
             $log->logError(FaseController::class, 'Error al actualizar el orden de las fases', $e);
 
-            return response()->json(RespuestaApi::returnResultado('exception', 'Error al crear fase', $e));
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo guardar el orden de las fases.', null));
         }
+
+        // QUITADO 8-dic: guardaba solo el orden, fase por fase; ahora lo hace crm.fn_fase_ordenar_tablero (con el estado).
+        // $listaFases = $request->all();
+        // $fechaDesde = $request->input('filtroFechaDesde');
+        // $fechaHasta = $request->input('filtroFechaHasta');
+        // $id = DB::transaction(function () use ($listaFases) {
+        //     $tabId = 0;
+        //     foreach ($listaFases as $item) {
+        //         $tabId = $item['tab_id'];
+        //         $fase = Fase::find($item['id']);
+        //         $fase->orden = $item['orden'];
+        //         $fase->save();
+        //     }
+        //
+        //     return $tabId;
+        // });
+        // $data = $this->listarFases($id, $fechaDesde, $fechaHasta);
+        // return response()->json(RespuestaApi::returnResultado('success', 'Fase creada con exito', $data));
+    }
+
+    // 8-dic: quién hace el cambio, para la auditoría forense (como en el editor de flujos).
+    private function contextoAuditoriaForense(Request $request): array
+    {
+        $u = auth('api')->user();
+
+        return [
+            'usuario_id' => $u->id ?? null,
+            'usuario_login' => $u->usu_alias ?? null,
+            'usuario_nombre' => $u ? trim(trim($u->surname ?? '') . ' ' . trim($u->name ?? '')) : null,
+            'ip_address' => $request->ip(),
+            'user_agent' => substr((string) $request->userAgent(), 0, 500),
+            'request_id' => (string) Str::uuid(),
+        ];
     }
     public function listarfases1($tabId, $fechaInicio, $fechaFin, $tipoTablero = null)
     {
@@ -458,8 +543,12 @@ class FaseController extends Controller
 
     private function fasesDelTablero(Request $request)
     {
+        // 8-dic: el Kanban y la lista muestran solo las fases activas (estado vacío cuenta como activa).
         return Fase::with('condicionFaseMover')
             ->where('tab_id', (int) $request->input('tabId'))
+            ->where(function ($q) {
+                $q->where('estado', true)->orWhereNull('estado');
+            })
             ->orderBy('orden', 'asc')
             ->get();
     }

@@ -18,16 +18,12 @@ class ArchivoCorredorController extends Controller
 {
     public function __construct()
     {
-        // Rate limit: máximo 20 requests por minuto por IP en 'addArchivos'.
+        // Rate limit: máximo 10 requests por minuto.
         // Si se supera, Laravel responde 429 Too Many Requests automáticamente.
-        $this->middleware('throttle:20,1')->only('addArchivos');
-        // Listar es más liviano, permitimos más requests por minuto.
-        $this->middleware('throttle:60,1')->only('listArchivos');
-        // Delete: limitado pero más permisivo que upload.
-        $this->middleware('throttle:30,1')->only('deleteArchivo');
+        $this->middleware('throttle:10,1,sts-add-archivos')->only('addArchivos');
+        $this->middleware('throttle:10,1,sts-list-archivos')->only('listArchivos');
+        $this->middleware('throttle:10,1,sts-delete-archivo')->only('deleteArchivo');
     }
-
-
 
     public function addArchivos(Request $request)
     {

@@ -1397,7 +1397,7 @@ class DynamoClienteController extends Controller
             $identificacion_cliente = trim($request->input('identificacion_cliente', ''));
             $num_pagina = (int) $request->input('num_pagina');
 
-            $resultado = DB::select(
+            $resultado = DB::connection('pgsql_espejo')->select(
                 "SELECT * FROM crm.fn_cliente_corredor_listar_paginacion(?, ?, ?)",
                 [$corredor, $identificacion_cliente, $num_pagina]
             );
