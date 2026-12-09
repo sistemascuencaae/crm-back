@@ -385,6 +385,12 @@ class CasoController extends Controller
         $faseAnteriorId = $request->input('faseAnteriorId');
         try {
             $caso = Caso::find($casoId);
+
+            // 8-dic: a una fase inactiva no se mueven casos (p. ej. un tablero abierto antes de desactivarla).
+            if ($caso && $caso->fas_id != $faseId && Fase::where('id', $faseId)->value('estado') === false) {
+                return response()->json(RespuestaApi::returnResultado('error', 'La fase está inactiva; recargue el tablero.', null));
+            }
+
             $casoAudit = Caso::with(
                 'user',
                 'userCreador',

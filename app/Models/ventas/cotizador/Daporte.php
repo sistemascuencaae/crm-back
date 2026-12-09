@@ -32,5 +32,9 @@ class Daporte extends Model
         'maximo_negociacion',
         'valor_aporte',
         'activo',
+        // 7-dic-2026: el tipo (SELL OUT, EXTRA o PUNTUAL) y la cantidad disponible (null = sin límite); la facturada no viene de
+        // la pantalla. Productos y almacenes viajan aparte ('productos' y 'almacenes'; vacíos = todo el aporte y toda la región).
+        'tipo_aporte',
+        'cantidad_disponible',
     ];
 }

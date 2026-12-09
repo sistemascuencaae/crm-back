@@ -233,6 +233,32 @@ class CmargenController extends Controller
     }
 
     // Version 1.0
+    // GET /api/ventas/listCmargenesProducto?pro_id&cmargen_id — 7-dic-2026 (pedido del usuario): para el ojito del producto, en qué
+    // otros márgenes está (de cualquier región y concepto), con su región y su concepto. Al crear, cmargen_id va vacío.
+    public function listCmargenesProducto(Request $request)
+    {
+        try {
+            $validator = Validator::make($request->query(), [
+                'pro_id' => 'required|integer',
+                'cmargen_id' => 'nullable|integer',
+            ]);
+
+            if ($validator->fails()) {
+                return response()->json(RespuestaApi::returnResultado('error', $validator->errors()->first(), $validator->errors()));
+            }
+
+            $registros = DB::select('SELECT * FROM ventas.fn_cmargen_productos_listar_por_producto(?::integer, ?::integer)', [
+                $this->enteroONulo($request->query('pro_id')),
+                $this->enteroONulo($request->query('cmargen_id')),
+            ]);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Márgenes del producto', $registros));
+        } catch (Exception $e) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron listar los márgenes del producto', $e->getMessage()));
+        }
+    }
+
+    // Version 1.0
     // GET /api/ventas/cmargenAuditoria?id&pagina&tamanio&busqueda — resumen + historial paginado de UNA cabecera: sus
     // guardados (con los detalles) y la asignación y el retiro de sus productos (auditoria.logs_cambios). Antes
     // margenCotizadorAuditoria.
