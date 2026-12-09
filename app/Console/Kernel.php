@@ -53,6 +53,18 @@ class Kernel extends ConsoleKernel
             ->withoutOverlapping()
             ->sendOutputTo(storage_path('logs/tienda-limpiar-carritos.log'));
 
+        // Pedidos de la tienda que no se pagaron en 24 horas: se anulan (la base decide cuáles). Cada hora.
+        $schedule->command('tienda:anular-pedidos-vencidos')
+            ->hourly()
+            ->withoutOverlapping()
+            ->appendOutputTo(storage_path('logs/tienda-anular-pedidos.log'));
+
+        // Precios de la tienda: copia la vista oficial del ERP a ecommerce.precios_erp cada 10 minutos.
+        $schedule->command('tienda:refrescar-precios')
+            ->everyTenMinutes()
+            ->withoutOverlapping()
+            ->appendOutputTo(storage_path('logs/tienda-refrescar-precios.log'));
+
         // Comandos de tiempo
             // ->hourly()
             // ->everyFiveMinutes()

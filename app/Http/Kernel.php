@@ -67,6 +67,7 @@ class Kernel extends HttpKernel
         'usuario.activo' => \App\Http\Middleware\VerificarUsuarioActivo::class, // JGSJ MIDDLEWARE USUARIO ACTIVO usuario.activo
         'verificar.version' => \App\Http\Middleware\VerificarVersionCrm::class, // JGSJ MIDDLEWARE VERIFICAR VERSION CRM
         'jwt.auth' => \App\Http\Middleware\AutenticarJwtCrm::class, // el de tymon + rechaza los tokens de clientes de la tienda
+        'proveedor.producto' => \App\Http\Middleware\VerificarProductoProveedor::class, // dropshipping: el proveedor solo toca sus productos
         'cliente.sesion' => \App\Http\Middleware\VerificarSesionCliente::class, // cuenta de un cliente de la tienda
     ];
 

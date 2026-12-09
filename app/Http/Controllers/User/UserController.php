@@ -49,6 +49,10 @@ class UserController extends Controller
 
     // Perfil de los usuarios de los proveedores (dropshipping): solo CRM, sin Dynamo, ligados a un proveedor del ERP.
     private const PERFIL_DROPSHIPPING = 'DROPSHIPPING';
+    private const SIN_MODULO_PROVEEDORES = 'El módulo de proveedores no está instalado en esta base de datos.';
+
+    // Resultado de moduloProveedoresInstalado() durante la petición
+    private ?bool $moduloProveedores = null;
 
     // public function __construct()
     // {
@@ -178,6 +182,10 @@ class UserController extends Controller
 
             if ($crearDynamo && $this->esPerfilDropshipping($request->input('profile_id'))) {
                 return response()->json(RespuestaApi::returnResultado('error', 'Los usuarios de perfil DROPSHIPPING no se crean en Dynamo', ''));
+            }
+
+            if (!$this->moduloProveedoresInstalado() && $this->esPerfilDropshipping($request->input('profile_id'))) {
+                return response()->json(RespuestaApi::returnResultado('error', self::SIN_MODULO_PROVEEDORES, ''));
             }
 
             // La cédula puede repetirse (2 o 3 usuarios por persona), pero tiene que ser válida.
@@ -502,6 +510,16 @@ class UserController extends Controller
             ->exists();
     }
 
+    // Proveedores (dropshipping) vive en el esquema inventarios, que no está en todas las bases (p. ej. producción todavía
+    // no lo tiene). Sin él, Usuarios funciona igual: sin proveedor y sin el perfil DROPSHIPPING.
+    private function moduloProveedoresInstalado(): bool
+    {
+        return $this->moduloProveedores ??= (bool) DB::selectOne(
+            "SELECT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                             WHERE n.nspname = 'inventarios' AND p.proname = 'fn_proveedor_usuario_guardar') AS ok"
+        )->ok;
+    }
+
     private function esPerfilDropshipping($profileId): bool
     {
         return DB::table('crm.profiles')
@@ -514,6 +532,10 @@ class UserController extends Controller
     // base valida según el perfil guardado y, si ya no es DROPSHIPPING, quita el enlace. Lleva su propia auditoría.
     private function guardarProveedorUsuario(Request $request, $userId): void
     {
+        if (!$this->moduloProveedoresInstalado()) {
+            return;
+        }
+
         DB::selectOne('SELECT inventarios.fn_proveedor_usuario_guardar(?::jsonb) AS data', [json_encode([
             'user_id' => (int) $userId,
             'cli_id' => $request->filled('cli_id') ? $request->input('cli_id') : null,
@@ -532,6 +554,12 @@ class UserController extends Controller
             $pagina = max((int) $request->query('pagina', 1), 1);
             $tamanio = min(max((int) $request->query('tamanio', 10), 1), 50);
             $busqueda = trim((string) $request->query('busqueda', ''));
+
+            if (!$this->moduloProveedoresInstalado()) {
+                return response()->json(RespuestaApi::returnResultado('success', self::SIN_MODULO_PROVEEDORES, [
+                    'registros' => [], 'total' => 0, 'pagina' => $pagina, 'tamanio' => $tamanio,
+                ]));
+            }
 
             $registros = DB::select('SELECT * FROM inventarios.fn_proveedores_combo(?, ?, ?)', [$pagina, $tamanio, $busqueda]);
 
@@ -554,6 +582,11 @@ class UserController extends Controller
         }
 
         try {
+            // Sin el módulo, ningún usuario tiene proveedor
+            if (!$this->moduloProveedoresInstalado()) {
+                return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', null));
+            }
+
             $data = DB::selectOne('SELECT inventarios.fn_proveedor_usuario_buscar(?) AS data', [(int) $userId])->data;
 
             return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data ? json_decode($data) : null));
@@ -705,6 +738,10 @@ class UserController extends Controller
 
             if ($crearDynamo && $this->esPerfilDropshipping($request->input('profile_id'))) {
                 return response()->json(RespuestaApi::returnResultado('error', 'Los usuarios de perfil DROPSHIPPING no se crean en Dynamo', ''));
+            }
+
+            if (!$this->moduloProveedoresInstalado() && $this->esPerfilDropshipping($request->input('profile_id'))) {
+                return response()->json(RespuestaApi::returnResultado('error', self::SIN_MODULO_PROVEEDORES, ''));
             }
             $perfilCasado = DB::table('crm.perfil_parametro')->where('profile_id', $request->input('profile_id'))->exists();
             // Igual que la pantalla de tableros: al superusuario, al propio usuario y al USUARIO GENERAL no se les quitan tableros.
