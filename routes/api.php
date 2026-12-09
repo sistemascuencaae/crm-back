@@ -203,6 +203,9 @@ use App\Http\Controllers\ecommerce\ProductoDescripcionController;
 use App\Http\Controllers\ecommerce\ContenidoProductosController;
 use App\Http\Controllers\inventarios\TipoProductoController;
 use App\Http\Controllers\inventarios\MarcaController;
+use App\Http\Controllers\inventarios\ProveedorController;
+use App\Http\Controllers\dropshipping\ProductoProveedorController;
+use App\Http\Controllers\inventarios\ProveedorProductoController;
 use App\Http\Controllers\ecommerce\HeaderController;
 use App\Http\Controllers\ecommerce\FooterController;
 use App\Http\Controllers\ecommerce\EnlacesController;
@@ -358,6 +361,9 @@ Route::get('public/pagina-web/imagenes/productos/{proId}/{nombre}', [ArchivosTie
     ->whereNumber('proId')->where('nombre', '[A-Za-z0-9]+\.webp');
 Route::get('public/pagina-web/imagenes/productos/{proId}/descripcion/{nombre}', [ArchivosTiendaController::class, 'verImagenDescripcionProducto'])
     ->whereNumber('proId')->where('nombre', '[A-Za-z0-9]{40}\.(webp|jpg|png)');
+// Las imágenes de la descripción de un proveedor (dropshipping): su carpeta propia dentro de la del producto.
+Route::get('public/pagina-web/imagenes/productos/{proId}/descripcion/{pprId}/{nombre}', [ArchivosTiendaController::class, 'verImagenDescripcionProveedor'])
+    ->whereNumber('proId')->whereNumber('pprId')->where('nombre', '[A-Za-z0-9]{40}\.(webp|jpg|png)');
 Route::get('public/pagina-web/imagenes/productos/{proId}/360/{nombre}', [ArchivosTiendaController::class, 'verImagenProducto360'])
     ->whereNumber('proId')->where('nombre', '[A-Za-z0-9]{40}\.webp');
 Route::get('public/pagina-web/imagenes/marcas/{nombre}', [ArchivosTiendaController::class, 'verImagenMarca'])
@@ -907,6 +913,8 @@ Route::group(['prefix' => 'crm', 'middleware' => ['jwt.auth', 'usuario.activo', 
     Route::get('/buscarUsuarioDynamoPorAlias/{alias}', [UserController::class, 'buscarUsuarioDynamoPorAlias']); // lo que el usuario tiene hoy en Dynamo (edición)
     Route::get('/sugerirAbreviacionEmpleado', [UserController::class, 'sugerirAbreviacionEmpleado']); // abreviación sugerida del empleado de Dynamo
     Route::get('/verificarAbreviacionEmpleado/{abreviacion}', [UserController::class, 'verificarAbreviacionEmpleado']); // abreviación ya usada en Dynamo
+    Route::get('/proveedoresDropshipping', [UserController::class, 'proveedoresDropshipping']); // combo Proveedor del perfil DROPSHIPPING (paginado)
+    Route::get('/proveedorDeUsuario/{userId}', [UserController::class, 'proveedorDeUsuario']); // proveedor ligado a un usuario (edición)
     Route::get('/listUsuariosByTableroId/{tablero_id}', [UserController::class, 'listUsuariosByTableroId']); // listar usuarios del tablero
     Route::get('/listUsuarioById/{user_id}', [UserController::class, 'listUsuarioById']); // listar usuario por ID
 
@@ -2279,6 +2287,60 @@ Route::group(["prefix" => "inventarios", 'middleware' => ['jwt.auth', 'usuario.a
     Route::get('/papeleraMarca', [MarcaController::class, 'papeleraMarca']);
     Route::get('/auditoriaMarca', [MarcaController::class, 'auditoriaMarca']);
     Route::post('/subirImagenMarca', [MarcaController::class, 'subirImagenMarca']);
+    // Proveedores (dropshipping): tipos de producto en los que puede ofrecer cada proveedor
+    Route::get('/arbolTiposProveedores', [ProveedorController::class, 'arbolTiposProveedores']);
+    Route::get('/listProveedoresPorTipo', [ProveedorController::class, 'listProveedoresPorTipo']);
+    Route::get('/listProveedoresDisponiblesTipo', [ProveedorController::class, 'listProveedoresDisponiblesTipo']);
+    Route::post('/agregarProveedoresTipo/{tprId}', [ProveedorController::class, 'agregarProveedoresTipo'])->whereNumber('tprId');
+    Route::delete('/quitarProveedorTipo/{tprId}/{cliId}', [ProveedorController::class, 'quitarProveedorTipo'])->whereNumber(['tprId', 'cliId']);
+    Route::get('/buscarProveedor/{cliId}', [ProveedorController::class, 'buscarProveedor'])->whereNumber('cliId');
+    Route::get('/arbolTiposProveedor/{cliId}', [ProveedorController::class, 'arbolTiposProveedor'])->whereNumber('cliId');
+    Route::post('/editarTiposProveedor/{cliId}', [ProveedorController::class, 'editarTiposProveedor'])->whereNumber('cliId');
+    Route::get('/auditoriaProveedor', [ProveedorController::class, 'auditoriaProveedor']);
+    // Proveedores productos (dropshipping): revisar y aprobar lo que envían los proveedores.
+    Route::get('/proveedoresProductos', [ProveedorProductoController::class, 'proveedores']);
+    Route::get('/productosProveedor', [ProveedorProductoController::class, 'productos']);
+    Route::get('/revisionProductoProveedor/{id}', [ProveedorProductoController::class, 'revision'])->whereNumber('id');
+    Route::post('/aprobarCambioProveedor/{id}', [ProveedorProductoController::class, 'aprobarCambio'])->whereNumber('id');
+    Route::post('/rechazarCambioProveedor/{id}', [ProveedorProductoController::class, 'rechazarCambio'])->whereNumber('id');
+    Route::post('/aprobarProductoProveedor/{id}', [ProveedorProductoController::class, 'aprobarProducto'])->whereNumber('id');
+});
+
+// DROPSHIPPING: pantallas de los proveedores. El proveedor sale del usuario de la sesión (la base lo decide).
+Route::group(["prefix" => "dropshipping", 'middleware' => ['jwt.auth', 'usuario.activo', 'verificar.version']], function () {
+    Route::get('/contexto', [ProductoProveedorController::class, 'contexto']);
+    Route::get('/proveedores', [ProductoProveedorController::class, 'proveedores']);
+    Route::get('/arbolTipos', [ProductoProveedorController::class, 'arbolTipos']);
+    Route::get('/productos', [ProductoProveedorController::class, 'productos']);
+    Route::get('/referencias', [ProductoProveedorController::class, 'referencias']);
+    Route::get('/producto/{id}', [ProductoProveedorController::class, 'producto'])->whereNumber('id');
+    Route::post('/crearProducto', [ProductoProveedorController::class, 'crearProducto']);
+    Route::post('/editarProducto/{id}', [ProductoProveedorController::class, 'editarProducto'])->whereNumber('id');
+    Route::post('/eliminarProducto/{id}', [ProductoProveedorController::class, 'eliminarProducto'])->whereNumber('id');
+    Route::post('/cargaMasiva', [ProductoProveedorController::class, 'cargaMasiva']);
+    Route::get('/plantillaCargaMasiva', [ProductoProveedorController::class, 'plantillaCargaMasiva']);
+    Route::get('/auditoria', [ProductoProveedorController::class, 'auditoria']);
+    // Inventarios > Productos, pestaña Proveedores (solo usuarios internos; la base lo revisa).
+    Route::get('/proveedoresProducto/{id}', [ProductoProveedorController::class, 'proveedoresProducto'])->whereNumber('id');
+    // Las imágenes del proveedor para su producto (quedan pendientes hasta que las aprueben).
+    Route::get('/imagenes', [ProductoProveedorController::class, 'imagenes']);
+    Route::post('/subirImagen', [ProductoProveedorController::class, 'subirImagen']);
+    Route::post('/quitarImagen/{id}', [ProductoProveedorController::class, 'quitarImagen'])->whereNumber('id');
+    // La ficha del proveedor para su producto (pendiente hasta que la aprueben).
+    Route::get('/ficha', [ProductoProveedorController::class, 'ficha']);
+    Route::post('/guardarFicha', [ProductoProveedorController::class, 'guardarFicha']);
+    // La vista 360° del proveedor para su producto (las fotos se suben de una en una y después se guarda la serie).
+    Route::get('/vista360', [ProductoProveedorController::class, 'vista360']);
+    Route::post('/subirImagen360', [ProductoProveedorController::class, 'subirImagen360']);
+    Route::post('/guardarImagenes360', [ProductoProveedorController::class, 'guardarImagenes360']);
+    Route::post('/eliminarImagenes360/{id}', [ProductoProveedorController::class, 'eliminarImagenes360'])->whereNumber('id');
+    Route::post('/descartarImagenes360', [ProductoProveedorController::class, 'descartarImagenes360']);
+    // La descripción del proveedor para su producto.
+    Route::get('/descripcion', [ProductoProveedorController::class, 'descripcion']);
+    Route::post('/guardarDescripcion', [ProductoProveedorController::class, 'guardarDescripcion']);
+    Route::post('/subirImagenDescripcion/{id}', [ProductoProveedorController::class, 'subirImagenDescripcion'])->whereNumber('id');
+    // El proveedor descarta su propio cambio en revisión (vuelve a lo aprobado).
+    Route::post('/descartarCambio/{id}', [ProductoProveedorController::class, 'descartarCambio'])->whereNumber('id');
 });
 
 // ECOMMERCE: administración de la tienda desde el CRM con el estándar de Clientes. Reemplaza al grupo pagina-web.
@@ -2435,34 +2497,31 @@ Route::group(["prefix" => "ecommerce", 'middleware' => ['jwt.auth', 'usuario.act
 
     // Contenido de productos: imágenes, ficha y descripción completa de los productos con stock vendible (antes en
     // Inventarios > Productos)
-    Route::get('/contenidoProductosFaltas', [ContenidoProductosController::class, 'faltas']);
-    Route::get('/contenidoProductosArbol', [ContenidoProductosController::class, 'arbol']);
-    Route::get('/listContenidoProductos', [ContenidoProductosController::class, 'listar']);
-    Route::get('/contenidoProductosAuditoria', [ContenidoProductosController::class, 'auditoria']);
-    Route::get('/fichaProducto/{id}', [ContenidoProductosController::class, 'fichaProducto'])->whereNumber('id');
-    Route::post('/fichaProducto/{id}', [ContenidoProductosController::class, 'guardarFichaProducto'])->whereNumber('id');
+    Route::get('/contenidoProductosAuditoria', [ContenidoProductosController::class, 'auditoria'])->middleware('proveedor.producto:pro_id');
+    Route::get('/fichaProducto/{id}', [ContenidoProductosController::class, 'fichaProducto'])->whereNumber('id')->middleware('proveedor.producto:id');
+    Route::post('/fichaProducto/{id}', [ContenidoProductosController::class, 'guardarFichaProducto'])->whereNumber('id')->middleware('proveedor.producto:id');
     // Imágenes del producto: una sola lista de hasta 10 (la tarjeta de la tienda muestra la 1.ª y la 2.ª; el detalle, todas).
-    Route::get('/productoImagenes', [ProductoImagenesController::class, 'listar']);
-    Route::post('/subirProductoImagen', [ProductoImagenesController::class, 'subir']);
-    Route::post('/editarProductoImagen/{id}', [ProductoImagenesController::class, 'editar'])->whereNumber('id');
-    Route::post('/ordenarProductoImagenes', [ProductoImagenesController::class, 'ordenar']);
-    Route::post('/eliminarProductoImagen/{id}', [ProductoImagenesController::class, 'eliminar'])->whereNumber('id');
-    Route::get('/productoImagenesAuditoria', [ProductoImagenesController::class, 'auditoria']);
+    Route::get('/productoImagenes', [ProductoImagenesController::class, 'listar'])->middleware('proveedor.producto:pro_id');
+    Route::post('/subirProductoImagen', [ProductoImagenesController::class, 'subir'])->middleware('proveedor.producto:pro_id');
+    Route::post('/editarProductoImagen/{id}', [ProductoImagenesController::class, 'editar'])->whereNumber('id')->middleware('proveedor.producto:pim');
+    Route::post('/ordenarProductoImagenes', [ProductoImagenesController::class, 'ordenar'])->middleware('proveedor.producto:pro_id');
+    Route::post('/eliminarProductoImagen/{id}', [ProductoImagenesController::class, 'eliminar'])->whereNumber('id')->middleware('proveedor.producto:pim');
+    Route::get('/productoImagenesAuditoria', [ProductoImagenesController::class, 'auditoria'])->middleware('proveedor.producto:pro_id');
     // Vista 360° del producto: los cuadros se suben de uno en uno y después se guarda la serie completa en su orden.
-    Route::get('/productoImagenes360', [ProductoImagenes360Controller::class, 'ver']);
-    Route::post('/subirProductoImagen360', [ProductoImagenes360Controller::class, 'subir']);
-    Route::post('/guardarProductoImagenes360', [ProductoImagenes360Controller::class, 'guardar']);
-    Route::post('/visibleProductoImagenes360', [ProductoImagenes360Controller::class, 'visible']);
-    Route::post('/eliminarProductoImagenes360/{id}', [ProductoImagenes360Controller::class, 'eliminar'])->whereNumber('id');
-    Route::post('/descartarProductoImagenes360', [ProductoImagenes360Controller::class, 'descartar']);
-    Route::get('/productoImagenes360Auditoria', [ProductoImagenes360Controller::class, 'auditoria']);
+    Route::get('/productoImagenes360', [ProductoImagenes360Controller::class, 'ver'])->middleware('proveedor.producto:pro_id');
+    Route::post('/subirProductoImagen360', [ProductoImagenes360Controller::class, 'subir'])->middleware('proveedor.producto:pro_id');
+    Route::post('/guardarProductoImagenes360', [ProductoImagenes360Controller::class, 'guardar'])->middleware('proveedor.producto:pro_id');
+    Route::post('/visibleProductoImagenes360', [ProductoImagenes360Controller::class, 'visible'])->middleware('proveedor.producto:pro_id');
+    Route::post('/eliminarProductoImagenes360/{id}', [ProductoImagenes360Controller::class, 'eliminar'])->whereNumber('id')->middleware('proveedor.producto:id');
+    Route::post('/descartarProductoImagenes360', [ProductoImagenes360Controller::class, 'descartar'])->middleware('proveedor.producto:pro_id');
+    Route::get('/productoImagenes360Auditoria', [ProductoImagenes360Controller::class, 'auditoria'])->middleware('proveedor.producto:pro_id');
     // Descripción completa del producto (documento para el detalle de la tienda).
-    Route::get('/productoDescripcion/{id}', [ProductoDescripcionController::class, 'ver'])->whereNumber('id');
-    Route::post('/crearProductoDescripcion/{id}', [ProductoDescripcionController::class, 'crear'])->whereNumber('id');
-    Route::post('/editarProductoDescripcion/{id}', [ProductoDescripcionController::class, 'editar'])->whereNumber('id');
-    Route::post('/eliminarProductoDescripcion/{id}', [ProductoDescripcionController::class, 'eliminar'])->whereNumber('id');
-    Route::post('/subirProductoDescripcionImagen/{id}', [ProductoDescripcionController::class, 'subirImagen'])->whereNumber('id');
-    Route::post('/copiarProductoDescripcion/{id}', [ProductoDescripcionController::class, 'copiar'])->whereNumber('id');
+    Route::get('/productoDescripcion/{id}', [ProductoDescripcionController::class, 'ver'])->whereNumber('id')->middleware('proveedor.producto:id');
+    Route::post('/crearProductoDescripcion/{id}', [ProductoDescripcionController::class, 'crear'])->whereNumber('id')->middleware('proveedor.producto:id');
+    Route::post('/editarProductoDescripcion/{id}', [ProductoDescripcionController::class, 'editar'])->whereNumber('id')->middleware('proveedor.producto:id');
+    Route::post('/eliminarProductoDescripcion/{id}', [ProductoDescripcionController::class, 'eliminar'])->whereNumber('id')->middleware('proveedor.producto:id');
+    Route::post('/subirProductoDescripcionImagen/{id}', [ProductoDescripcionController::class, 'subirImagen'])->whereNumber('id')->middleware('proveedor.producto:id');
+    Route::post('/copiarProductoDescripcion/{id}', [ProductoDescripcionController::class, 'copiar'])->whereNumber('id')->middleware('proveedor.producto:id');
 
     // Configuración de la tienda (una sola fila): número de WhatsApp y enlace del aviso de cookies
     Route::get('/configuracionTienda', [ConfiguracionController::class, 'ver']);

@@ -31,7 +31,7 @@ class ProductoController extends Controller
         'NOMBRE_REQUERIDO' => 'Debe ingresar el nombre del producto.',
         'NOMBRE_MUY_LARGO' => 'El nombre no puede tener más de 500 caracteres.',
         'NOMBRE_DUPLICADO' => 'Ya existe un producto con ese nombre.',
-        'TIPO_CON_OTRAS_CUENTAS' => 'No se puede cambiar a ese tipo: sus cuentas contables son distintas a las del tipo actual.',
+        'TIPO_BLOQUEADO' => 'No se puede cambiar el tipo: el producto ya tiene movimientos o facturas.',
         'TIPO_NO_VALIDO' => 'El tipo de producto no es válido: debe estar activo y ser del último nivel.',
         'TIPO_NO_TRANSACCIONAL' => 'Los productos nuevos solo se crean en categorías de tercer nivel.',
         'MARCA_NO_VALIDA' => 'La marca no es válida o no está activa.',
@@ -51,8 +51,6 @@ class ProductoController extends Controller
         'PAPELERA_TIPO_EN_PAPELERA' => 'No se puede restaurar porque su tipo de producto está en la papelera: restáurelo primero.',
         'OBSERVACION_FACTURA_NO_VALIDA' => 'Elija qué datos pide la factura (MOTOS o GENERAL).',
         'USUARIO_SIN_DYNAMO' => 'Su usuario del CRM no tiene un usuario en Dynamo: no se puede registrar la bitácora.',
-        'CAMPO_LARGO:pro_codigo2' => 'El código 2 no puede tener más de 15 caracteres.',
-        'CAMPO_LARGO:pro_codigo3' => 'El código 3 no puede tener más de 15 caracteres.',
         'CAMPO_LARGO:pro_codbarras' => 'El código de barras no puede tener más de 200 caracteres.',
         'CAMPO_LARGO:pro_observacion' => 'La descripción no puede tener más de 500 caracteres.',
         'MARCA_NO_VALIDA' => 'Desde la lista solo se puede cambiar si el producto es visible en la web o si es regalo.',
@@ -72,8 +70,6 @@ class ProductoController extends Controller
         'pro_observacion_factura',
         'pro_observacion',
         'obs_id',
-        'pro_codigo2',
-        'pro_codigo3',
         'pro_codbarras',
         'pro_visible_web',
         'pro_es_regalo',
@@ -82,7 +78,7 @@ class ProductoController extends Controller
     ];
 
     // El código y la unidad no se cambian al editar (igual que en Dynamo); el peso y las medidas tampoco.
-    // pro_codigo2, pro_codigo3, pro_codbarras, pro_observacion, pro_visible_web, pro_es_regalo y pro_permite_descuento son opcionales: si no
+    // pro_codbarras, pro_observacion, pro_visible_web, pro_es_regalo y pro_permite_descuento son opcionales: si no
     // vienen, conservan su valor.
     private const CAMPOS_EDITAR = [
         'pro_nombre',
@@ -95,8 +91,6 @@ class ProductoController extends Controller
         'pro_observacion_factura',
         'pro_observacion',
         'obs_id',
-        'pro_codigo2',
-        'pro_codigo3',
         'pro_codbarras',
         'pro_visible_web',
         'pro_es_regalo',
@@ -113,8 +107,6 @@ class ProductoController extends Controller
         // Serie requerida al facturar: pro_observacion_factura + obs_id (MOTOS o GENERAL).
         'pro_observacion_factura' => 'required|boolean',
         'obs_id' => 'nullable|integer',
-        'pro_codigo2' => 'nullable|string|max:15',
-        'pro_codigo3' => 'nullable|string|max:15',
         'pro_codbarras' => 'nullable|string|max:200',
         // La descripción del producto; vacía = sin descripción.
         'pro_observacion' => 'nullable|string|max:500',
@@ -171,9 +163,22 @@ class ProductoController extends Controller
                     $vendible[(int) $s->pro_id] = $s->stock;
                 }
             }
+            // Contenido de la tienda (como Ecommerce > Contenido de productos): si sale hoy, fotos, ficha, descripción
+            // completa, 360° y lo que le falta (ecommerce.fn_contenido_producto_estado_lista).
+            $contenido = [];
+            if ($ids) {
+                foreach (DB::select('SELECT * FROM ecommerce.fn_contenido_producto_estado_lista(?::integer[])', ['{' . implode(',', $ids) . '}']) as $c) {
+                    $contenido[(int) $c->pro_id] = $c;
+                }
+            }
             foreach ($registros as $r) {
                 $r->stock_actual = $stock[(int) $r->pro_id] ?? 0;
                 $r->stock_vendible = array_key_exists((int) $r->pro_id, $vendible) ? max((float) $vendible[(int) $r->pro_id], 0) : null;
+                foreach ((array) ($contenido[(int) $r->pro_id] ?? []) as $campo => $valor) {
+                    if ($campo !== 'pro_id') {
+                        $r->$campo = $valor;
+                    }
+                }
             }
 
             return response()->json(RespuestaApi::returnResultado('success', 'Productos listados con éxito', [
@@ -219,6 +224,8 @@ class ProductoController extends Controller
                 'producto' => json_decode($fila->producto, true),
                 'tiene_movimientos' => (int) $fila->tiene_movimientos === 1,
                 'stock_actual' => (float) ($stock->stock_actual ?? 0),
+                // Con ofertas aprobadas de proveedores (dropshipping), el costo de negociación lo pone el que gana.
+                'costo_negociacion_bloqueado' => $this->costoNegociacionBloqueado((int) $id),
             ]));
         } catch (\Throwable $th) {
             return response()->json(RespuestaApi::returnResultado('error', 'No se pudo cargar el producto', $th->getMessage()));
@@ -300,6 +307,18 @@ class ProductoController extends Controller
 
         $payload = $request->only(self::CAMPOS_EDITAR);
         $payload['pro_id'] = (int) $id;
+
+        // Con ofertas aprobadas de proveedores (dropshipping) el costo de negociación lo pone el que gana: aquí no se
+        // cambia (el próximo cambio de ganador lo pisaría). Se guarda con el valor que ya tiene.
+        if ($this->costoNegociacionBloqueado((int) $id)) {
+            $actual = DB::selectOne('SELECT costo_negociacion FROM public.producto WHERE pro_id = ?', [(int) $id])->costo_negociacion ?? null;
+            $pedido = $request->input('costo_negociacion');
+            if ($pedido !== null && $pedido !== '' && ($actual === null || round((float) $pedido, 2) !== round((float) $actual, 2))) {
+                return response()->json(RespuestaApi::returnResultado('error',
+                    'El costo de negociación lo pone el proveedor que gana (Dropshipping): no se puede cambiar aquí.', null));
+            }
+            $payload['costo_negociacion'] = $actual;
+        }
 
         try {
             $resultado = DB::selectOne('SELECT crm.fn_producto_modificar(?::jsonb) AS pro_id', [json_encode($payload + ['auditoria' => $this->contextoAuditoriaForense($request)])]);
@@ -428,6 +447,12 @@ class ProductoController extends Controller
     }
 
     // errorInfo[2] trae solo el mensaje de PG (getMessage() incluye el SQL con el payload).
+    // ¿El costo de negociación lo pone el proveedor que gana? (la base decide: inventarios.fn_producto_costo_negociacion_bloqueado)
+    private function costoNegociacionBloqueado(int $proId): bool
+    {
+        return (bool) DB::selectOne('SELECT inventarios.fn_producto_costo_negociacion_bloqueado(?) AS b', [$proId])->b;
+    }
+
     private function errorTraducido(QueryException $e, string $porDefecto)
     {
         $texto = $e->errorInfo[2] ?? $e->getMessage();

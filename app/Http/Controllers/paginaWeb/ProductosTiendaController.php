@@ -234,6 +234,8 @@ class ProductosTiendaController extends Controller
                     'producto'     => [
                         'pro_id'          => (int) $p->pro_id,
                         'codigo'          => $p->codigo,
+                        // Dropshipping: cli_id-código del proveedor de la oferta que gana (null = sin proveedor)
+                        'codigo_proveedor' => $p->codigo_proveedor,
                         'nombre'          => $p->nombre,
                         'descripcion'     => $p->descripcion,
                         // La descripción completa (documento del CRM, HTML ya limpio); null si no tiene → se usa

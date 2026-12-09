@@ -38,7 +38,17 @@ class UserController extends Controller
         'ABREVIACION_DUPLICADA' => 'Esa abreviación ya la tiene otro empleado en Dynamo.',
         'CEDULA_INVALIDA' => 'La cédula no es válida.',
         'REQUIERE_USUARIO_DYNAMO' => 'No se pudo crear el empleado: falta el usuario de Dynamo.',
+        // inventarios.fn_proveedor_usuario_guardar (perfil DROPSHIPPING)
+        'PROVEEDOR_REQUERIDO' => 'Seleccione el proveedor del usuario (perfil DROPSHIPPING).',
+        'PROVEEDOR_SOLO_DROPSHIPPING' => 'Solo los usuarios de perfil DROPSHIPPING pueden tener proveedor.',
+        'PROVEEDOR_NO_EXISTE' => 'El proveedor no existe en el ERP.',
+        'PROVEEDOR_INACTIVO' => 'El proveedor está inactivo en el ERP: no se le pueden ligar usuarios.',
+        'USUARIO_NO_EXISTE' => 'El usuario no existe.',
+        'CAMPO_INVALIDO:cli_id' => 'El proveedor no es válido.',
     ];
+
+    // Perfil de los usuarios de los proveedores (dropshipping): solo CRM, sin Dynamo, ligados a un proveedor del ERP.
+    private const PERFIL_DROPSHIPPING = 'DROPSHIPPING';
 
     // public function __construct()
     // {
@@ -166,6 +176,10 @@ class UserController extends Controller
             // Solo si el formulario lo pide (en pantalla el check sale marcado); sin el dato = solo CRM.
             $crearDynamo = $request->boolean('crear_dynamo');
 
+            if ($crearDynamo && $this->esPerfilDropshipping($request->input('profile_id'))) {
+                return response()->json(RespuestaApi::returnResultado('error', 'Los usuarios de perfil DROPSHIPPING no se crean en Dynamo', ''));
+            }
+
             // La cédula puede repetirse (2 o 3 usuarios por persona), pero tiene que ser válida.
             $cedula = trim((string) $request->input('cedula'));
             if (!DB::selectOne('SELECT crm.fn_validar_identificacion_ecuador(?, 1) AS valida', [$cedula])->valida) {
@@ -238,11 +252,13 @@ class UserController extends Controller
                             "chorario_id" => 3, // 3 es el ID del horario default en la tabla crm.chorario
                         ]);
 
-                        // Permiso a la agencia elegida, igual que la pantalla "Permisos agencias"
-                        UsuarioAlmacen::firstOrCreate([
-                            'alm_id' => $newUserData->alm_id,
-                            'user_id' => $newUserData->id,
-                        ]);
+                        // Permiso a la agencia elegida, igual que la pantalla "Permisos agencias" (DROPSHIPPING va sin agencia)
+                        if ($newUserData->alm_id) {
+                            UsuarioAlmacen::firstOrCreate([
+                                'alm_id' => $newUserData->alm_id,
+                                'user_id' => $newUserData->id,
+                            ]);
+                        }
 
                         // Tableros marcados en el formulario; sin la lista no se toca nada.
                         if ($request->has('tableros')) {
@@ -323,8 +339,10 @@ class UserController extends Controller
 
                 $aviso = $guardar();
 
-                $this->registrarAuditoriaUsuario($request, $idExistente ?? $this->idUsuarioPorAlias($request->input('usu_alias')),
-                    $idExistente ? 'UPDATE' : 'INSERT', $fotoAntes);
+                $userId = $idExistente ?? $this->idUsuarioPorAlias($request->input('usu_alias'));
+                $this->guardarProveedorUsuario($request, $userId);
+
+                $this->registrarAuditoriaUsuario($request, $userId, $idExistente ? 'UPDATE' : 'INSERT', $fotoAntes);
 
                 return $aviso;
             });
@@ -484,6 +502,66 @@ class UserController extends Controller
             ->exists();
     }
 
+    private function esPerfilDropshipping($profileId): bool
+    {
+        return DB::table('crm.profiles')
+            ->where('id', (int) $profileId)
+            ->whereRaw('upper(btrim(name)) = ?', [self::PERFIL_DROPSHIPPING])
+            ->exists();
+    }
+
+    // Proveedor del usuario (perfil DROPSHIPPING). Se llama siempre, dentro de la transacción del alta o la edición: la
+    // base valida según el perfil guardado y, si ya no es DROPSHIPPING, quita el enlace. Lleva su propia auditoría.
+    private function guardarProveedorUsuario(Request $request, $userId): void
+    {
+        DB::selectOne('SELECT inventarios.fn_proveedor_usuario_guardar(?::jsonb) AS data', [json_encode([
+            'user_id' => (int) $userId,
+            'cli_id' => $request->filled('cli_id') ? $request->input('cli_id') : null,
+            'auditoria' => $this->contextoAuditoriaForense($request),
+        ])]);
+    }
+
+    // Combo Proveedor del formulario (perfil DROPSHIPPING): proveedores activos del ERP, de 10 en 10, con búsqueda.
+    public function proveedoresDropshipping(Request $request)
+    {
+        if (!$this->tienePermisoUsuarios('create') && !$this->tienePermisoUsuarios('edit')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No tiene permiso para crear ni editar usuarios', ''));
+        }
+
+        try {
+            $pagina = max((int) $request->query('pagina', 1), 1);
+            $tamanio = min(max((int) $request->query('tamanio', 10), 1), 50);
+            $busqueda = trim((string) $request->query('busqueda', ''));
+
+            $registros = DB::select('SELECT * FROM inventarios.fn_proveedores_combo(?, ?, ?)', [$pagina, $tamanio, $busqueda]);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Proveedores listados con éxito', [
+                'registros' => $registros,
+                'total' => (int) ($registros[0]->total_registros ?? 0),
+                'pagina' => $pagina,
+                'tamanio' => $tamanio,
+            ]));
+        } catch (\Throwable $th) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron listar los proveedores', $th->getMessage()));
+        }
+    }
+
+    // El proveedor de un usuario (edición); data = null si no tiene.
+    public function proveedorDeUsuario($userId)
+    {
+        if (!$this->tienePermisoUsuarios('edit')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No tiene permiso para editar usuarios', ''));
+        }
+
+        try {
+            $data = DB::selectOne('SELECT inventarios.fn_proveedor_usuario_buscar(?) AS data', [(int) $userId])->data;
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data ? json_decode($data) : null));
+        } catch (\Throwable $th) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo cargar el proveedor del usuario', $th->getMessage()));
+        }
+    }
+
     private function idUsuarioPorAlias($alias)
     {
         return User::whereRaw('UPPER(TRIM(usu_alias)) = UPPER(TRIM(?))', [$alias])->value('id');
@@ -624,6 +702,10 @@ class UserController extends Controller
             $activo = $request->has('estado') ? $request->boolean('estado') : (bool) $usuario->estado;
             // Si no existe en Dynamo, solo se crea allá si lo piden (check de la pantalla).
             $crearDynamo = !$dynamoActual && $request->boolean('crear_dynamo');
+
+            if ($crearDynamo && $this->esPerfilDropshipping($request->input('profile_id'))) {
+                return response()->json(RespuestaApi::returnResultado('error', 'Los usuarios de perfil DROPSHIPPING no se crean en Dynamo', ''));
+            }
             $perfilCasado = DB::table('crm.perfil_parametro')->where('profile_id', $request->input('profile_id'))->exists();
             // Igual que la pantalla de tableros: al superusuario, al propio usuario y al USUARIO GENERAL no se les quitan tableros.
             $tablerosSinQuitar = (int) $usuario->usu_tipo === 3 || (int) $usuario->id === (int) auth()->id()
@@ -769,6 +851,8 @@ class UserController extends Controller
                 $fotoAntes = $this->fotoAuditoriaUsuario($usuario->id);
 
                 $aviso = $guardar();
+
+                $this->guardarProveedorUsuario($request, $usuario->id);
 
                 $this->registrarAuditoriaUsuario($request, $usuario->id, 'UPDATE', $fotoAntes);
 

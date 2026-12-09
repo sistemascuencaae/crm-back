@@ -135,6 +135,10 @@ class CarritoTiendaController extends Controller
             $c['lineas'][$i]['aviso_mensaje'] = isset(self::AVISOS[$l['aviso'] ?? ''])
                 ? sprintf(self::AVISOS[$l['aviso']], $l['stock'])
                 : null;
+            // El precio cambió desde que lo agregó (el precio lo pone el ERP): se le avisa con los dos valores.
+            $c['lineas'][$i]['precio_mensaje'] = !empty($l['precio_cambio'])
+                ? sprintf('El precio cambió de $%s a $%s.', number_format((float) $l['precio_agregado'], 2), number_format((float) $l['precio'], 2))
+                : null;
         }
 
         return $c;
@@ -142,7 +146,7 @@ class CarritoTiendaController extends Controller
 
     private function vacio(): array
     {
-        return ['lineas' => [], 'total' => 0, 'unidades' => 0, 'hay_avisos' => false];
+        return ['lineas' => [], 'total' => 0, 'unidades' => 0, 'hay_avisos' => false, 'hay_cambios_precio' => false];
     }
 
     // De quién es el carrito: {clw_id} con sesión, {huella} del invitado con token, o null (invitado sin token)
