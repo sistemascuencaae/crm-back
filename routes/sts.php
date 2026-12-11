@@ -25,7 +25,7 @@ Route::group(["prefix" => "sts", 'middleware' => ['jwt.auth', 'usuario.activo']]
     // CLIENTE DYNAMO: listado de clientes con su corredor (filtro opcional por corredor)
     Route::post('/listClientesCorredor', [DynamoClienteController::class, 'listClientesCorredor'])->middleware('throttle:5,1,sts-clientes-corredor');
     // Listado de clientes de un corredor especifico
-    Route::post('/listCorredorClientePaginado', [DynamoClienteController::class, 'listCorredorClientePaginado'])->middleware('throttle:5,1,sts-corredor-paginado');
+    Route::post('/listCorredorClientePaginado', [DynamoClienteController::class, 'listCorredorClientePaginado'])->middleware('throttle:15,1,sts-corredor-paginado');
 });
 
 // Rutas PÚBLICAS del formulario Dynamo (sin login).
