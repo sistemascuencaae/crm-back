@@ -6,6 +6,7 @@ use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\DB;
 
 class RequerimientoCaso extends Model
 {
@@ -13,6 +14,12 @@ class RequerimientoCaso extends Model
 
     use SoftDeletes;
     protected $table = 'crm.requerimientos_caso';
+
+    // 10-dic: la copia de las excepciones que recibió al nacer (fuera del $fillable: desde el caso no se cambia).
+    protected $casts = ['excepciones' => 'array'];
+
+    // 10-dic: cómo queda cada requerimiento con excepciones, calculado una vez por caso (se borra al leer o guardar sus filas).
+    private static $excepcionesPorCaso = [];
 
     // 06-nov: los tipos de campo que llena el sistema (crm.fn_requerimientos_caso_automaticos_calcular). Su configuración va en
     // valor_lista y su valor no se edita desde el caso.
@@ -93,5 +100,54 @@ class RequerimientoCaso extends Model
     public function getFasesHabilitadasAttribute($value)
     {
         return Requerimientos::fasesDesdePostgres($value);
+    }
+
+    protected static function booted()
+    {
+        $limpiar = function (RequerimientoCaso $requerimiento) {
+            unset(self::$excepcionesPorCaso[(int) $requerimiento->caso_id]);
+        };
+        static::retrieved($limpiar);
+        static::saved($limpiar);
+        static::deleted($limpiar);
+    }
+
+    // 10-dic: lo que dice crm.fn_requerimientos_caso_excepciones_calcular de esta fila; null si no recibió excepciones.
+    private function excepcionCalculada()
+    {
+        if (empty($this->attributes['excepciones']) || empty($this->attributes['id']) || empty($this->attributes['caso_id'])) {
+            return null;
+        }
+        $casoId = (int) $this->attributes['caso_id'];
+        if (!array_key_exists($casoId, self::$excepcionesPorCaso)) {
+            self::$excepcionesPorCaso[$casoId] = collect(DB::select(
+                'SELECT * FROM crm.fn_requerimientos_caso_excepciones_calcular(?)',
+                [$casoId]
+            ))->keyBy('id')->all();
+        }
+        return self::$excepcionesPorCaso[$casoId][(int) $this->attributes['id']] ?? null;
+    }
+
+    public function getVisibleAttribute($value)
+    {
+        $calculada = $this->excepcionCalculada();
+        return $calculada ? (bool) $calculada->visible : $value !== false;
+    }
+
+    // Un oculto nunca se pide; sin excepciones ni oculto, el valor de siempre.
+    public function getRequeridoAttribute($value)
+    {
+        $calculada = $this->excepcionCalculada();
+        if ($calculada) {
+            return (bool) $calculada->requerido;
+        }
+        return ($this->attributes['visible'] ?? null) === false ? false : $value;
+    }
+
+    // true = «No editable», como en los predefinidos.
+    public function getEditableAttribute($value)
+    {
+        $calculada = $this->excepcionCalculada();
+        return $calculada ? (bool) $calculada->editable : $value;
     }
 }

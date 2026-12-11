@@ -63,7 +63,8 @@ class EstadosFormulasController extends Controller
     {
         $log = new Funciones();
         try {
-            $respuestas = EstadosFormulas::where('tab_id', $id)->with('estado_actual', 'fase_actual', 'respuesta_caso', 'estado_proximo', 'tablero_proximo', 'fase_proxima', 'tipoCaso')->get();
+            // 10-dic: + lo que pide cada fórmula al responder.
+            $respuestas = EstadosFormulas::where('tab_id', $id)->with('estado_actual', 'fase_actual', 'respuesta_caso', 'estado_proximo', 'tablero_proximo', 'fase_proxima', 'tipoCaso', 'datos_respuesta')->get();
 
             $log->logInfo(EstadosFormulasController::class, 'Se listo con exito los estados del tablero con el ID: ' . $id);
 
@@ -91,7 +92,9 @@ class EstadosFormulasController extends Controller
                     'estado_formula.estado_proximo',
                     'estado_formula.tablero_proximo',
                     'estado_formula.fase_proxima',
-                    'estado_formula.tipoCaso'
+                    'estado_formula.tipoCaso',
+                    // 10-dic: lo que pide cada fórmula al responder (el modal del caso lo pregunta).
+                    'estado_formula.datos_respuesta'
                 )
                 ->get();
 
@@ -566,12 +569,18 @@ class EstadosFormulasController extends Controller
                     $error = 'Ya EXISTE un registro con los valores tipo caso: ' . $existingRecord->tipoCaso->nombre . ', estado actual: ' . $existingRecord->estado_actual->nombre . ' y respuesta: ' . $existingRecord->respuesta_caso->nombre;
                     return null;
                 } else {
+                    // 10-dic: lo que pide al responder se revisa antes de crear nada.
+                    $error = $this->validarDatosRespuesta($request);
+                    if ($error) {
+                        return null;
+                    }
 
                     // Si no existe un registro con los mismos valores, crea el nuevo registro
                     $respuestas = EstadosFormulas::create($request->all());
+                    $this->guardarDatosRespuesta($respuestas->id, $request);
 
                     $resultado = EstadosFormulas::where('tab_id', $respuestas->tab_id)
-                        ->with('estado_actual', 'fase_actual', 'respuesta_caso', 'estado_proximo', 'tablero_proximo', 'fase_proxima', 'tipoCaso')
+                        ->with('estado_actual', 'fase_actual', 'respuesta_caso', 'estado_proximo', 'tablero_proximo', 'fase_proxima', 'tipoCaso', 'datos_respuesta')
                         ->orderBy('id', 'DESC')
                         ->get();
 
@@ -619,11 +628,17 @@ class EstadosFormulasController extends Controller
                     $error = 'Ya EXISTE un registro con los valores tipo caso: ' . $existingRecord->tipoCaso->nombre . ', estado actual: ' . $existingRecord->estado_actual->nombre . ' y respuesta: ' . $existingRecord->respuesta_caso->nombre;
                     return null;
                 } else {
+                    // 10-dic: lo que pide al responder se revisa antes de cambiar nada.
+                    $error = $this->validarDatosRespuesta($request);
+                    if ($error) {
+                        return null;
+                    }
 
                     $respuestas->update($request->all());
+                    $this->guardarDatosRespuesta($respuestas->id, $request);
 
                     $resultado = EstadosFormulas::where('id', $respuestas->id)
-                        ->with('estado_actual', 'fase_actual', 'respuesta_caso', 'estado_proximo', 'tablero_proximo', 'fase_proxima', 'tipoCaso')
+                        ->with('estado_actual', 'fase_actual', 'respuesta_caso', 'estado_proximo', 'tablero_proximo', 'fase_proxima', 'tipoCaso', 'datos_respuesta')
                         ->first();
 
                     $exitoso = $resultado;
@@ -651,6 +666,12 @@ class EstadosFormulasController extends Controller
     {
         $log = new Funciones();
         try {
+            // 10-dic: no se borra una fórmula que pide datos al responder (primero se quitan).
+            $bloquea = DB::selectOne('SELECT crm.fn_estados_formulas_datos_respuesta_bloquea(?) AS mensaje', [(int) $id])->mensaje;
+            if ($bloquea !== null) {
+                return response()->json(RespuestaApi::returnResultado('error', $bloquea, ''));
+            }
+
             $data = DB::transaction(function () use ($id, &$error, &$exitoso) {
                 $respuesta = EstadosFormulas::findOrFail($id);
 
@@ -671,6 +692,36 @@ class EstadosFormulasController extends Controller
 
 
 
+    // 10-dic: el problema con lo que pide la fórmula al responder (datos_respuesta del request) o null; sin la llave, nada que revisar.
+    private function validarDatosRespuesta(Request $request): ?string
+    {
+        if (!$request->has('datos_respuesta') || $request->input('datos_respuesta') === null) {
+            return null;
+        }
+
+        return DB::selectOne('SELECT crm.fn_estados_formulas_datos_respuesta_validar(?::jsonb) AS error', [
+            json_encode($request->input('datos_respuesta')),
+        ])->error;
+    }
+
+    // 10-dic: guarda lo que pide la fórmula al responder (sin nada pedido, se quita); sin la llave, queda como estaba.
+    private function guardarDatosRespuesta(int $formulaId, Request $request): void
+    {
+        if (!$request->has('datos_respuesta') || $request->input('datos_respuesta') === null) {
+            return;
+        }
+        $usuario = auth('api')->user();
+        $r = json_decode(DB::selectOne('SELECT crm.fn_estados_formulas_datos_respuesta_guardar(?::jsonb) AS resultado', [json_encode([
+            'estados_formulas_id' => $formulaId,
+            'datos_respuesta'     => $request->input('datos_respuesta'),
+            'auditoria'           => ['usuario_login' => $usuario->usu_alias ?? null],
+        ])])->resultado, true);
+        if (!($r['success'] ?? false)) {
+            // Ya se validó antes: si falla aquí es un error de Sistemas y se deshace la fórmula.
+            throw new Exception($r['message'] ?? 'No se pudieron guardar los datos al responder.');
+        }
+    }
+
     //! START PARA LA PANTALLA DE MOVER CASOS MASIVAMENTE
     public function listRespuestasCaso($tab_id, $tipo_caso_id, $fas_id, $estado_id)
     {
@@ -689,7 +740,9 @@ class EstadosFormulasController extends Controller
                     'estado_proximo',
                     'tablero_proximo',
                     'fase_proxima',
-                    'tipoCaso'
+                    'tipoCaso',
+                    // 10-dic: lo que pide al responder (el masivo lo pregunta una vez).
+                    'datos_respuesta'
                 ])
                 ->get();
 

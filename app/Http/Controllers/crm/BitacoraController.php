@@ -14,10 +14,15 @@ class BitacoraController extends Controller
     {
         $log = new Funciones();
         try {
+            // 11-dic: con la respuesta y lo que contestaron (crm.estados_formulas_respuestas), si quedó registrada.
             $bitacora = DB::select("SELECT adi.*,
-                                            ur.name || ' ' || ur.surname AS name
+                                            ur.name || ' ' || ur.surname AS name,
+                                            efr.respuesta AS respuesta_nombre,
+                                            efr.opcion AS respuesta_opcion,
+                                            efr.observacion AS respuesta_observacion
                                     FROM crm.audits adi
                                     LEFT JOIN crm.users ur ON ur.id = adi.user_id
+                                    LEFT JOIN crm.estados_formulas_respuestas efr ON efr.audits_id = adi.id AND efr.caso_id = adi.caso_id
                                     WHERE adi.caso_id = " . $caso_id . "
                                     ORDER BY adi.id DESC;");
 

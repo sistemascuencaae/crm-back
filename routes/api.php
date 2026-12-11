@@ -962,6 +962,8 @@ Route::group(['prefix' => 'crm', 'middleware' => ['jwt.auth', 'usuario.activo', 
     Route::get('/listDatosCotizadorTipoCaso/{tipo_caso_id}', [RequerimientoController::class, 'listDatosCotizadorTipoCaso']);
     Route::post('/avisoDatoCotizadorRequerimiento', [RequerimientoController::class, 'avisoDatoCotizadorRequerimiento']);
     Route::get('/requerimientosAuditoria/{fase_id}', [RequerimientoController::class, 'requerimientosAuditoria']);
+    // 10-dic: lo que necesita el modal del requerimiento para configurar sus excepciones.
+    Route::get('/requerimientosExcepcionesDatos/{tipo_caso_id}', [RequerimientoController::class, 'requerimientosExcepcionesDatos']);
 
 
     // CActividadCliente
@@ -1497,6 +1499,8 @@ Route::group(["prefix" => "crm/audi", 'middleware' => ['jwt.auth', 'usuario.acti
 
 Route::group(["prefix" => "crm/robot", 'middleware' => ['jwt.auth', 'usuario.activo', 'verificar.version']], function ($router) {
     Route::get('/reasignarCaso/{estadoFormId}/{casoId}/{tableroActualId}/{banMostrarVistaCreditoAprobado?}', [RobotCasoController::class, 'reasignarCaso']);
+    // 10-dic: responder con lo que pide la fórmula (observación y/o una opción).
+    Route::post('/responderCaso', [RobotCasoController::class, 'responderCaso']);
 });
 
 // CONSULTA DE IDENTIDAD POR CEDULA (fuentes externas: SRI oficial + Ecuador Legal)

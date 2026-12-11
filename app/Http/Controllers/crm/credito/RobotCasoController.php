@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\crm\credito;
 
 use App\Events\ReasignarCasoEvent;
+use App\Exceptions\DatosRespuestaException;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\crm\CasoController;
 use App\Http\Controllers\crm\EmailController;
@@ -23,10 +24,31 @@ use Illuminate\Support\Facades\Auth;
 class RobotCasoController extends Controller
 {
 
+    // 10-dic: sin datos; si la fórmula pide datos obligatorios, se rechaza con su mensaje (la pantalla usa responderCaso).
     public function reasignarCaso($estadoFormId, $casoId, $tableroActualId, $banMostrarVistaCreditoAprobado = null)
     {
+        return $this->responder($estadoFormId, $casoId, $tableroActualId, $banMostrarVistaCreditoAprobado, null);
+    }
+
+    // Version 1.0
+    // POST /api/crm/robot/responderCaso — 10-dic: responde el caso con la fórmula y lo que ella pide al responder.
+    // Body: {estados_formulas_id, caso_id, tablero_id, observacion?, opcion?}. Respuesta: la de reasignarCaso (data = el caso).
+    public function responderCaso(Request $request)
+    {
+        return $this->responder(
+            (int) $request->input('estados_formulas_id'),
+            (int) $request->input('caso_id'),
+            (int) $request->input('tablero_id'),
+            null,
+            ['observacion' => $request->input('observacion'), 'opcion' => $request->input('opcion')]
+        );
+    }
+
+    // 10-dic: el cuerpo de siempre de reasignarCaso, con lo que contestaron ($datos: observacion y opcion, o null).
+    private function responder($estadoFormId, $casoId, $tableroActualId, $banMostrarVistaCreditoAprobado, ?array $datos)
+    {
         try {
-            $result = DB::transaction(function () use ($estadoFormId, $casoId, $tableroActualId, $banMostrarVistaCreditoAprobado) {
+            $result = DB::transaction(function () use ($estadoFormId, $casoId, $tableroActualId, $banMostrarVistaCreditoAprobado, $datos) {
 
 
 
@@ -63,7 +85,7 @@ class RobotCasoController extends Controller
                     }
                 }
 
-                $casoModificado = $this->validacionReasignacionUsuario($estadoFormId, $casoId, $tableroActualId);
+                $casoModificado = $this->validacionReasignacionUsuario($estadoFormId, $casoId, $tableroActualId, $datos);
 
                 // Desbloquear el caso (ya se realiza en validacionReasignacionUsuario lineas 146-147)
                 // $casoModificado->bloqueado = false;
@@ -83,12 +105,16 @@ class RobotCasoController extends Controller
                 }
             });
             return response()->json(RespuestaApi::returnResultado('success', 'Reasignado con exito', $result));
+        } catch (DatosRespuestaException $e) {
+            // 10-dic: faltan o no valen los datos que pide la fórmula: el mensaje es para el usuario.
+            return response()->json(RespuestaApi::returnResultado('error', $e->getMessage(), ''));
         } catch (Exception $e) {
             return response()->json(RespuestaApi::returnResultado('error', 'Error al reasignar', $e));
         }
     }
 
-    public function validacionReasignacionUsuario($estadoFormId, $casoId, $tableroActualId)
+    // 10-dic: $datos = lo que contestaron a lo que pide la fórmula al responder (observacion y opcion); null = nada.
+    public function validacionReasignacionUsuario($estadoFormId, $casoId, $tableroActualId, ?array $datos = null)
     {
         $emailController = new EmailDinamicoController();
         $casoEnProceso = Caso::find($casoId);
@@ -105,6 +131,11 @@ class RobotCasoController extends Controller
         if (!$formula) {
             // return response()->json(RespuestaApi::returnResultado('error', 'Error', 'La formula no existe.'));
             throw new Exception('La formula no existe.');
+        }
+        // 10-dic: antes de mover nada, que esté lo que pide la fórmula al responder.
+        $errorDatos = self::validarDatosRespuesta($estadoFormId, $datos);
+        if ($errorDatos !== null) {
+            throw new DatosRespuestaException($errorDatos);
         }
         //--- APROBAR CREDITO
         if ($casoEnProceso->cpp_id) {
@@ -185,6 +216,18 @@ class RobotCasoController extends Controller
         $audit->caso_id = $casoAudit->id;
         $audit->save();
         // END Auditoria
+        // 11-dic: TODA respuesta queda registrada, amarrada a esta fila del histórico; observación y opción solo si la fórmula las pide.
+        $guardado = json_decode(DB::selectOne('SELECT crm.fn_estados_formulas_respuestas_crear(?::jsonb) AS resultado', [json_encode([
+            'caso_id'             => (int) $casoId,
+            'estados_formulas_id' => (int) $estadoFormId,
+            'audits_id'           => $audit->id,
+            'observacion'         => $datos['observacion'] ?? null,
+            'opcion'              => $datos['opcion'] ?? null,
+            'auditoria'           => ['usuario_login' => optional(Auth::user())->usu_alias],
+        ])])->resultado, true);
+        if (!($guardado['success'] ?? false)) {
+            throw new DatosRespuestaException($guardado['message'] ?? 'No se pudo registrar la respuesta.');
+        }
         /*---------******** ADD REQUERIMIENTOS AL CASO ********------------- */
         $casoController = new CasoController();
         $casoController->addRequerimientosFase($casoEnProceso->id, $casoEnProceso->fas_id, $casoEnProceso->user_creador_id, $casoEnProceso->tc_id);
@@ -249,6 +292,16 @@ class RobotCasoController extends Controller
         $emailController->sendEmailDinamico($casoEnProceso->id, $casoEnProceso->fas_id);
         $this->calcularTiemposCaso($casoEnProceso);
         return $casoEnProceso;
+    }
+
+    // 10-dic: el problema con lo que contestaron (crm.fn_estados_formulas_respuestas_validar) o null si está bien. Lo usa también el masivo.
+    public static function validarDatosRespuesta($estadoFormId, ?array $datos): ?string
+    {
+        return DB::selectOne('SELECT crm.fn_estados_formulas_respuestas_validar(?::jsonb) AS error', [json_encode([
+            'estados_formulas_id' => (int) $estadoFormId,
+            'observacion'         => $datos['observacion'] ?? null,
+            'opcion'              => $datos['opcion'] ?? null,
+        ])])->error;
     }
 
     public function calcularTiemposCaso($caso)

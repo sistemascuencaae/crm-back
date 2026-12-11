@@ -1332,8 +1332,9 @@ class CasoController extends Controller
             //     WHERE rc.titulo IS null and rp.fase_id = ? order by rp.orden asc',
             //     [$casoId, $faseId]
             // );
+            // 10-dic: también la copia de las excepciones que lo cambian (nace con ella; las de después no lo tocan).
             $reqFase = DB::select(
-                'SELECT req_pre.* 
+                'SELECT req_pre.*, crm.fn_requerimientos_predefinidos_excepciones_copia(req_pre.id) AS excepciones_copia
                                     from crm.requerimientos_predefinidos req_pre
                                 left join crm.requerimientos_caso req_caso on req_caso.caso_id = ? 
                                     and req_caso.titulo = req_pre.nombre
@@ -1366,6 +1367,12 @@ class CasoController extends Controller
                 $reqCaso->fases_habilitadas = $reqFase[$i]->fases_habilitadas ?? ('{' . (int) $reqFase[$i]->fase_id . '}');
                 // 06-nov: el dato que le manda al cotizador. No está en el fillable: desde el caso no se puede cambiar.
                 $reqCaso->dato_cotizador = $reqFase[$i]->dato_cotizador ?? null;
+                // 10-dic: de qué predefinido nace, su Visible y la copia de sus excepciones (fuera del fillable).
+                $reqCaso->requerimientos_predefinidos_id = $reqFase[$i]->id;
+                $reqCaso->visible = $reqFase[$i]->visible ?? true;
+                $reqCaso->excepciones = $reqFase[$i]->excepciones_copia !== null
+                    ? json_decode($reqFase[$i]->excepciones_copia, true)
+                    : null;
 
                 if ($reqCaso->tipo_campo == 'lista') {
                     $array = explode(';', $reqCaso->valor_lista);
@@ -2881,6 +2888,8 @@ class CasoController extends Controller
 
         $estadoFormId = $request->input('estadoFormId');
         $casosIds = $request->input('casosIds'); // Array de IDs de casos
+        // 10-dic: lo que pide la fórmula al responder se contesta una vez y vale para todos los casos.
+        $datos = ['observacion' => $request->input('observacion'), 'opcion' => $request->input('opcion')];
 
         try {
             $formula = EstadosFormulas::find($estadoFormId);
@@ -2892,7 +2901,13 @@ class CasoController extends Controller
                 return response()->json(RespuestaApi::returnResultado('error', 'Error', 'Debe existir al menos un caso.'));
             }
 
-            $result = DB::transaction(function () use ($estadoFormId, $casosIds, $log) {
+            // 10-dic: si faltan los datos que pide, no se mueve ninguno.
+            $errorDatos = RobotCasoController::validarDatosRespuesta($estadoFormId, $datos);
+            if ($errorDatos !== null) {
+                return response()->json(RespuestaApi::returnResultado('error', $errorDatos, $errorDatos));
+            }
+
+            $result = DB::transaction(function () use ($estadoFormId, $casosIds, $log, $datos) {
                 $robot = new RobotCasoController();
                 $casosActualizados = [];
                 $casosConError = [];
@@ -2914,7 +2929,7 @@ class CasoController extends Controller
                                                             INNER JOIN crm.tablero t ON t.id = f.tab_id
                                                             WHERE c.id = ?', [$casoId])->id;
 
-                        $casoModificado = $robot->validacionReasignacionUsuario($estadoFormId, $casoId, $tableroActualId);
+                        $casoModificado = $robot->validacionReasignacionUsuario($estadoFormId, $casoId, $tableroActualId, $datos);
 
                         // Desbloquear el caso
                         $casoModificado->bloqueado = false;

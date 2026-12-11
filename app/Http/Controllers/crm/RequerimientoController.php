@@ -207,11 +207,32 @@ class RequerimientoController extends Controller
 
     // 28-oct: agregar, editar y eliminar van por crm.fn_requerimientos_predefinidos_* (las validaciones, las fases
     // habilitadas y la auditoría forense están en la función); aquí se arma el jsonb y se responde como antes.
+    // 10-dic: + visible y excepciones (las que decide; sin la llave o null, quedan como estaban).
     private const CAMPOS_PAYLOAD = [
         'nombre', 'estado', 'tipo', 'fase_id', 'tab_id', 'user_id', 'valor_lista', 'requerido', 'orden',
         'acc_publico', 'desc_requerida', 'tipo_caso_id', 'minimo', 'maximo', 'editable', 'fases_habilitadas',
-        'dato_cotizador', 'confirmar_dato_cotizador',
+        'dato_cotizador', 'confirmar_dato_cotizador', 'visible', 'excepciones',
     ];
+
+    // Version 1.0
+    // GET /api/crm/requerimientosExcepcionesDatos/{tipo_caso_id}?requerimiento_id= — 10-dic: lo que necesita el modal para configurar las
+    // excepciones: las condiciones, los requerimientos del tipo de caso y las excepciones que decide el requerimiento (sin id, ninguna).
+    public function requerimientosExcepcionesDatos(Request $request, $tipo_caso_id)
+    {
+        try {
+            $requerimientoId = (int) $request->query('requerimiento_id', 0);
+            $fila = DB::selectOne('SELECT crm.fn_requerimientos_predefinidos_excepciones_datos(?, ?) AS datos', [
+                (int) $tipo_caso_id,
+                $requerimientoId > 0 ? $requerimientoId : null,
+            ]);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', json_decode($fila->datos ?? '{}')));
+        } catch (Exception $e) {
+            $this->log->logError(RequerimientoController::class, 'Error al cargar las excepciones del tipo de caso: ' . $tipo_caso_id, $e);
+
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron cargar las excepciones', $e->getMessage()));
+        }
+    }
 
     public function addRequerimientos(Request $request)
     {

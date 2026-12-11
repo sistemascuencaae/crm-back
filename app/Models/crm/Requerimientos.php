@@ -29,6 +29,7 @@ class Requerimientos extends Model
         "maximo",
         "editable",
         "dato_cotizador",
+        "visible",
     ];
 
     public function setCreatedAtAttribute($value)
