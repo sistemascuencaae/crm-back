@@ -273,6 +273,27 @@ class CasoController extends Controller
         }
     }
 
+    // 11-dic: los códigos de crm.fn_caso_consulta_asignar (la consulta de la lupa de Nuevo Caso).
+    private const MENSAJES_CONSULTA_CASO = [
+        'CONSULTA_DE_OTRA_IDENTIFICACION' => 'La consulta no es de esa identificación; salga y vuelva a consultar.',
+        'CONSULTA_CON_OTRO_CASO' => 'Esa consulta ya tiene un caso; salga y vuelva a consultar.',
+        'CASO_CON_OTRA_CONSULTA' => 'El caso ya tiene otra consulta.',
+        'CONSULTA_NO_EXISTE' => 'La consulta ya no existe; salga y vuelva a consultar.',
+    ];
+
+    // 11-dic: el mensaje de un código de crm.fn_caso_consulta_asignar, o null si el error es otro.
+    private function mensajeConsultaCaso(\Throwable $e): ?string
+    {
+        $texto = $e instanceof \Illuminate\Database\QueryException && $e->getPrevious() ? $e->getPrevious()->getMessage() : $e->getMessage();
+        foreach (self::MENSAJES_CONSULTA_CASO as $codigo => $mensaje) {
+            if (strpos($texto, $codigo) !== false) {
+                return $mensaje;
+            }
+        }
+
+        return null;
+    }
+
     // 07-nov: mensaje cuando el usuario que crea el caso no tiene una agencia que exista en crm.agencia.
     private const MENSAJE_CREADOR_SIN_AGENCIA = 'tu usuario no tiene una agencia válida. Pide que la revisen en Configuración > Usuarios.';
 
@@ -2727,6 +2748,9 @@ class CasoController extends Controller
         }
         // id del formulario dinámico (cform) creado en el request previo addCDFormulario
         $formId2 = $request->input('form_id2');
+        // 11-dic: Nuevo Caso al consultar: la consulta de la lupa con la que nace el caso (null en el resto de altas).
+        $consultaId = $request->input('cliente_consulta_id');
+        unset($casoInput['cliente_consulta_id']);
 
         // 9-dic: sin sesión del CRM solo se crean casos de formularios externos. Va antes del try: si se rechaza no se borra nada.
         $mensajeSinSesion = Form::mensajeSinSesion($formId2 ? CForm::where('id', $formId2)->value('form_id') : null);
@@ -2744,7 +2768,7 @@ class CasoController extends Controller
                 $casoInput = array_merge($casoInput, $this->contextoCreadorCaso($actor));
             }
 
-            $casoCreado = DB::transaction(function () use ($casoInput, $miembros, $request) {
+            $casoCreado = DB::transaction(function () use ($casoInput, $miembros, $request, $consultaId) {
 
                 $caso = new Caso($casoInput);
                 $caso->fecha_ingreso_fase = now(); // orden de llegada: entra a su primera fase ahora
@@ -2773,6 +2797,10 @@ class CasoController extends Controller
 
                 $caso->save();
 
+                // 11-dic: con la consulta de la lupa, el caso queda con ESA (antes de calificar); si no sirve, no se crea el caso.
+                if ($consultaId !== null && $consultaId !== '') {
+                    DB::selectOne('SELECT crm.fn_caso_consulta_asignar(?, ?) AS consulta_id', [(int) $caso->id, $consultaId]);
+                }
                 // 27-oct: casa la consulta GaranCheck vigente del cliente con el caso (crm.caso.cliente_consulta_id).
                 $this->vincularConsultaGarancheck($caso->id);
                 // 19-nov: si el tipo de caso pide precalifica, se precalifica (después de la calificación). Nunca tumba el alta.
@@ -2857,7 +2885,9 @@ class CasoController extends Controller
 
             $log->logError(CasoController::class, 'Error al crear el caso; se revirtió el formulario dinámico (cform ' . $formId2 . ')', $e);
 
-            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo crear el caso: ' . $e->getMessage(), null));
+            // 11-dic: los códigos de crm.fn_caso_consulta_asignar salen con su mensaje; el resto, como antes.
+            // return response()->json(RespuestaApi::returnResultado('error', 'No se pudo crear el caso: ' . $e->getMessage(), null)); // QUITADO 11-dic
+            return response()->json(RespuestaApi::returnResultado('error', $this->mensajeConsultaCaso($e) ?? 'No se pudo crear el caso: ' . $e->getMessage(), null));
         }
 
         $log->logInfo(CasoController::class, 'Se guardo con exito el caso');

@@ -35,6 +35,7 @@ use App\Http\Controllers\crm\CActividadClienteController;
 use App\Http\Controllers\crm\CActividadController;
 use App\Http\Controllers\crm\CasoController;
 use App\Http\Controllers\crm\CasoConsultaGarancheckController;
+use App\Http\Controllers\crm\CasoClienteContactoController;
 use App\Http\Controllers\crm\CFormularioController;
 use App\Http\Controllers\crm\ClienteCrmController;
 use App\Http\Controllers\crm\ClienteOpenceoController;
@@ -1173,6 +1174,8 @@ Route::group(['prefix' => 'crm', 'middleware' => ['jwt.auth', 'usuario.activo', 
     Route::get('/perfilComportamientoOpciones', [CasoController::class, 'perfilComportamientoOpciones']);
     // 30-oct (fase 3b de Yupana): el botón Calificar / Reintentar del caso: consulta con la agencia del caso, casa la consulta y guarda la calificación.
     Route::post('/casoCalificar/{caso_id}', [CasoConsultaGarancheckController::class, 'calificar'])->where('caso_id', '[0-9]+')->middleware('throttle:20,1,caso-calificar');
+    // 11-dic: el ACEPTAR de Nuevo Caso al consultar: correo y celular al cliente y al formulario del caso.
+    Route::post('/casoClienteContacto/{caso_id}', [CasoClienteContactoController::class, 'modificar'])->where('caso_id', '[0-9]+')->middleware('throttle:60,1,caso-cliente-contacto');
     // 19-nov-2026: la precalifica del caso (pestaña Precalifica) y su Reintentar (sale solo si falló).
     Route::get('/listPrecalifica/{caso_id}', [PrecalificaController::class, 'listPrecalifica'])->where('caso_id', '[0-9]+');
     Route::post('/reintentarPrecalifica/{caso_id}', [PrecalificaController::class, 'reintentarPrecalifica'])->where('caso_id', '[0-9]+');
