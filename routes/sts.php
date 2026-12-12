@@ -25,13 +25,13 @@ Route::group(["prefix" => "sts", 'middleware' => ['jwt.auth', 'usuario.activo']]
     // CLIENTE DYNAMO: listado de clientes con su corredor (filtro opcional por corredor)
     Route::post('/listClientesCorredor', [DynamoClienteController::class, 'listClientesCorredor'])->middleware('throttle:5,1,sts-clientes-corredor');
     // Listado de clientes de un corredor especifico
-    Route::post('/listCorredorClientePaginado', [DynamoClienteController::class, 'listCorredorClientePaginado'])->middleware('throttle:15,1,sts-corredor-paginado');
+    Route::post('/listCorredorClientePaginado', [DynamoClienteController::class, 'listCorredorClientePaginado'])->middleware('throttle:60,1,sts-corredor-paginado');
 });
 
 // Rutas PÚBLICAS del formulario Dynamo (sin login).
 // Protegidas por token cifrado (Crypt, validado en el controlador) + rate limit.
-// throttle:10,1 = máx 10 peticiones por minuto por IP.
-Route::group(["prefix" => "sts", 'middleware' => ['throttle:10,1']], function ($router) {
+// throttle:60,1 = máx 60 peticiones por minuto por IP.
+Route::group(["prefix" => "sts", 'middleware' => ['throttle:60,1']], function ($router) {
     Route::post('/validarEnlace', [DynamoClienteController::class, 'validarEnlace']);
     Route::post('/addDynamoCliente', [DynamoClienteController::class, 'addDynamoCliente']);
     Route::post('/verificarClienteDynamo', [DynamoClienteController::class, 'verificarClienteDynamo']);

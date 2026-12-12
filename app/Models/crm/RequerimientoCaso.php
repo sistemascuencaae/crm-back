@@ -21,6 +21,9 @@ class RequerimientoCaso extends Model
     // 10-dic: cómo queda cada requerimiento con excepciones, calculado una vez por caso (se borra al leer o guardar sus filas).
     private static $excepcionesPorCaso = [];
 
+    // 11-dic: va en el JSON para que el caso sepa si el «No editable» lo puso una excepción.
+    protected $appends = ['editable_por_excepcion'];
+
     // 06-nov: los tipos de campo que llena el sistema (crm.fn_requerimientos_caso_automaticos_calcular). Su configuración va en
     // valor_lista y su valor no se edita desde el caso.
     // QUITADO 17-nov-2026 (perfil y actividad cliente): public const TIPOS_AUTOMATICOS = ['comportamiento cliente', 'tipo cliente', 'formal informal'];
@@ -149,5 +152,13 @@ class RequerimientoCaso extends Model
     {
         $calculada = $this->excepcionCalculada();
         return $calculada ? (bool) $calculada->editable : $value;
+    }
+
+    // 11-dic: true si una excepción le cambió el «No editable». Ese bloquea en todas sus fases habilitadas; el de su
+    // configuración solo en la fase donde nace (lo decide list-req-caso).
+    public function getEditablePorExcepcionAttribute()
+    {
+        $calculada = $this->excepcionCalculada();
+        return $calculada !== null && (bool) $calculada->editable !== (bool) ($this->attributes['editable'] ?? false);
     }
 }

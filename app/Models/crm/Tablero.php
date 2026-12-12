@@ -18,7 +18,8 @@ class Tablero extends Model
 
     protected $table = 'crm.tablero';
 
-    protected $fillable = ["nombre", "descripcion", "estado", "dep_id", "gal_id"];
+    // 11-dic: orden_casos = 'ASC' o 'DESC', el orden de llegada de los casos en el Kanban y la lista (se cambia en Ordenar fases)
+    protected $fillable = ["nombre", "descripcion", "estado", "dep_id", "gal_id", "orden_casos"];
 
     public function setCreatedAtAttribute($value)
     {

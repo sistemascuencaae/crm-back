@@ -1354,22 +1354,54 @@ class CasoController extends Controller
             //     [$casoId, $faseId]
             // );
             // 10-dic: también la copia de las excepciones que lo cambian (nace con ella; las de después no lo tocan).
+            // QUITADO 11-dic (ya existía si el caso tenía CUALQUIER fila con ese título: un nombre repetido no llegaba):
+            // $reqFase = DB::select(
+            //     'SELECT req_pre.*, crm.fn_requerimientos_predefinidos_excepciones_copia(req_pre.id) AS excepciones_copia
+            //                         from crm.requerimientos_predefinidos req_pre
+            //                     left join crm.requerimientos_caso req_caso on req_caso.caso_id = ?
+            //                         and req_caso.titulo = req_pre.nombre
+            //                     WHERE req_caso.titulo IS null
+            //                         and req_pre.fase_id = ?
+            //                         and req_pre.tipo_caso_id = ?
+            //                     order by req_pre.orden asc',
+            //     [$casoId, $faseId, $tipo_caso_id]
+            // );
+            // 11-dic: ya existe si el caso tiene una fila de ESE predefinido. Las viejas (sin id, o de un predefinido borrado
+            // o de otro tipo de caso) se comparan por título, como antes.
             $reqFase = DB::select(
                 'SELECT req_pre.*, crm.fn_requerimientos_predefinidos_excepciones_copia(req_pre.id) AS excepciones_copia
-                                    from crm.requerimientos_predefinidos req_pre
-                                left join crm.requerimientos_caso req_caso on req_caso.caso_id = ? 
-                                    and req_caso.titulo = req_pre.nombre
-                                WHERE req_caso.titulo IS null 
-                                    and req_pre.fase_id = ? 
-                                    and req_pre.tipo_caso_id = ? 
-                                order by req_pre.orden asc',
-                [$casoId, $faseId, $tipo_caso_id]
+                   FROM crm.requerimientos_predefinidos req_pre
+                  WHERE req_pre.fase_id = ?
+                    AND req_pre.tipo_caso_id = ?
+                    AND NOT EXISTS (
+                          SELECT 1
+                            FROM crm.requerimientos_caso req_caso
+                           WHERE req_caso.caso_id = ?
+                             AND (req_caso.requerimientos_predefinidos_id = req_pre.id
+                                  OR (req_caso.titulo = req_pre.nombre
+                                      AND NOT EXISTS (SELECT 1
+                                                        FROM crm.requerimientos_predefinidos otro
+                                                       WHERE otro.id = req_caso.requerimientos_predefinidos_id
+                                                         AND otro.tipo_caso_id = req_pre.tipo_caso_id))))
+                  ORDER BY req_pre.orden ASC',
+                [$faseId, $tipo_caso_id, $casoId]
             );
+
+            // 11-dic: llaves del formulario que ya usa el caso. Un nombre repetido lleva _<id del predefinido> para no
+            // compartir el campo en la pantalla; la primera queda igual.
+            $llavesUsadas = array_flip(DB::table('crm.requerimientos_caso')->where('caso_id', $casoId)
+                ->whereNotNull('form_control_name')->pluck('form_control_name')->all());
 
             // QUITADO 27-nov (ya no hay requerimientos automáticos): $hayAutomaticos = false;
             for ($i = 0; $i < sizeof($reqFase); $i++) {
                 $reqCaso = new RequerimientoCaso();
-                $reqCaso->form_control_name = Funciones::fun_obtenerAlfanumericos($reqFase[$i]->nombre);
+                // QUITADO 11-dic (dos con el mismo nombre compartían la llave): $reqCaso->form_control_name = Funciones::fun_obtenerAlfanumericos($reqFase[$i]->nombre);
+                $llave = Funciones::fun_obtenerAlfanumericos($reqFase[$i]->nombre);
+                if (isset($llavesUsadas[$llave])) {
+                    $llave .= '_' . $reqFase[$i]->id;
+                }
+                $llavesUsadas[$llave] = true;
+                $reqCaso->form_control_name = $llave;
                 $reqCaso->user_requiere_id = $userCreadorId;
                 $reqCaso->titulo = $reqFase[$i]->nombre;
                 $reqCaso->fas_id = $reqFase[$i]->fase_id;

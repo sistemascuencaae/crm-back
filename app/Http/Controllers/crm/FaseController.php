@@ -2,12 +2,14 @@
 
 namespace App\Http\Controllers\crm;
 
+use App\Events\TableroOrdenCasosEvent;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\crm\Funciones;
 use App\Http\Resources\RespuestaApi;
 use App\Models\crm\Caso;
 use App\Models\crm\CondicionesFaseMover;
 use App\Models\crm\Fase;
+use App\Models\crm\Tablero;
 use Carbon\Carbon;
 use Exception;
 use Illuminate\Database\QueryException;
@@ -29,14 +31,18 @@ class FaseController extends Controller
         'FASE_REPETIDA' => 'Una fase está repetida.',
         'FASE_NO_EXISTE' => 'La fase no existe.',
         'REQUIERE_FASE' => 'Falta la fase.',
+        // 11-dic: orden de los casos del tablero (Ordenar fases)
+        'ORDEN_CASOS_INVALIDO' => 'El orden de los casos debe ser ASC o DESC.',
     ];
     // Modo Lista: solo los tamaños del selector de la pantalla, y el tope del Excel
     private const TAMANIOS_LISTA = [10, 20, 30, 50, 100];
     private const TOPE_EXCEL_LISTA = 5000;
-    // Orden por llegada a la fase (crm.caso.fecha_ingreso_fase): en el Kanban lo primero que llego arriba;
-    // en la lista lo ultimo que llego arriba, para que un caso que regresa salga en la pagina 1
-    private const ORDEN_KANBAN = 'PRIMEROS_EN_LLEGAR';
-    private const ORDEN_LISTA = 'ULTIMOS_EN_LLEGAR';
+    // QUITADO 11-dic: el orden de llegada ya no es fijo; lo elige cada tablero (crm.tablero.orden_casos, ASC o DESC)
+    // y vale para el Kanban y la lista. Ver ordenCasosTablero().
+    // // Orden por llegada a la fase (crm.caso.fecha_ingreso_fase): en el Kanban lo primero que llego arriba;
+    // // en la lista lo ultimo que llego arriba, para que un caso que regresa salga en la pagina 1
+    // private const ORDEN_KANBAN = 'PRIMEROS_EN_LLEGAR';
+    // private const ORDEN_LISTA = 'ULTIMOS_EN_LLEGAR';
 
     public function __construct()
     {
@@ -242,6 +248,8 @@ class FaseController extends Controller
                 'tab_id' => $request->input('tab_id'),
                 'activas' => is_array($activas) ? array_values($activas) : null,
                 'inactivas' => is_array($inactivas) ? array_values($inactivas) : null,
+                // 11-dic: ASC o DESC; sin la clave (o null) el orden de los casos no cambia. La base valida y audita.
+                'orden_casos' => $request->input('orden_casos'),
                 'tope_casos' => self::TOPE_CASOS_BLOQUEO,
                 'auditoria' => $this->contextoAuditoriaForense($request),
             ];
@@ -255,6 +263,16 @@ class FaseController extends Controller
             }
 
             $log->logInfo(FaseController::class, 'Se ordenaron las fases del tablero ' . $request->input('tab_id') . ' (' . ($resultado->cambiadas ?? 0) . ' cambiaron)');
+
+            // 11-dic: cambió el orden de los casos: los tableros abiertos se recargan. Si el aviso falla, lo guardado queda.
+            if ($resultado->orden_cambiado ?? false) {
+                $log->logInfo(FaseController::class, 'Orden de los casos del tablero ' . $resultado->tab_id . ': ' . $resultado->orden_casos);
+                try {
+                    broadcast(new TableroOrdenCasosEvent((int) $resultado->tab_id, (string) $resultado->orden_casos));
+                } catch (\Throwable $e) {
+                    $log->logError(FaseController::class, 'No se pudo avisar el nuevo orden de los casos del tablero ' . $resultado->tab_id, $e);
+                }
+            }
 
             return response()->json(RespuestaApi::returnResultado('success', 'Se guardó el orden de las fases.', $resultado));
         } catch (QueryException $e) {
@@ -629,9 +647,18 @@ class FaseController extends Controller
         return now()->startOfSecond()->toJSON();
     }
 
+    // 11-dic: orden de llegada de los casos que eligio el tablero (Ordenar fases), para el Kanban y la lista.
+    // Se lee una vez por peticion y vuelve en la respuesta: si el front tiene otro, se recarga desde cero.
+    private function ordenCasosTablero(Request $request): string
+    {
+        $orden = Tablero::whereKey((int) $request->input('tabId'))->value('orden_casos');
+
+        return $orden === 'DESC' ? 'DESC' : 'ASC';
+    }
+
     // El usuario sale del token, nunca del body: por Postman no se puede pedir por otro.
     // El cursor es la pareja (llegada a la fase, id) del ultimo caso de la pagina anterior.
-    private function consultarKanban(Request $request, $user, $fasId, $cursorId, ?string $cursorIngreso, int $tamanio): array
+    private function consultarKanban(Request $request, $user, $fasId, $cursorId, ?string $cursorIngreso, int $tamanio, string $orden): array
     {
         $fila = DB::selectOne(
             'SELECT crm.fn_caso_kanban_listar_paginacion(?, ?, ?, ?, ?, ?, ?, ?, ?, ?::integer[], ?, ?, ?, ?::timestamptz, ?::text[], ?::text[]) AS resultado',
@@ -644,7 +671,8 @@ class FaseController extends Controller
                 $cursorId,
                 $tamanio,
                 ...$this->filtrosTablero($request),
-                self::ORDEN_KANBAN,
+                // QUITADO 11-dic: self::ORDEN_KANBAN,
+                $orden,
                 $cursorIngreso,
                 ...$this->filtrosCliente($request),
             ]
@@ -653,8 +681,8 @@ class FaseController extends Controller
         return json_decode($fila->resultado, true);
     }
 
-    // Modo Lista: los ids de una pagina (lo ultimo que llego a su fase primero), el total y el contexto
-    private function consultarLista(Request $request, $user, int $pagina, int $tamanio): array
+    // Modo Lista: los ids de una pagina (en el orden de llegada del tablero), el total y el contexto
+    private function consultarLista(Request $request, $user, int $pagina, int $tamanio, string $orden): array
     {
         $fila = DB::selectOne(
             'SELECT crm.fn_caso_lista_listar_paginacion(?, ?, ?, ?, ?, ?, ?, ?, ?::integer[], ?, ?, ?, ?::text[], ?::text[]) AS resultado',
@@ -666,7 +694,8 @@ class FaseController extends Controller
                 $pagina,
                 $tamanio,
                 ...$this->filtrosTablero($request),
-                self::ORDEN_LISTA,
+                // QUITADO 11-dic: self::ORDEN_LISTA,
+                $orden,
                 ...$this->filtrosCliente($request),
             ]
         );
@@ -725,9 +754,10 @@ class FaseController extends Controller
         try {
             $user = auth('api')->user();
             $consultadoEn = $this->consultadoEn(); // antes de consultar: lo que llegue despues no esta contado
+            $orden = $this->ordenCasosTablero($request);
 
             // Se pide uno de mas por columna para saber si quedan paginas
-            $kanban = $this->consultarKanban($request, $user, null, null, null, $perPage + 1);
+            $kanban = $this->consultarKanban($request, $user, null, null, null, $perPage + 1, $orden);
             $porFase = collect($kanban['fases'])->keyBy('fas_id');
 
             $fases = $this->fasesDelTablero($request);
@@ -761,7 +791,7 @@ class FaseController extends Controller
             return response()->json(RespuestaApi::returnResultado(
                 'success',
                 'Se listo con exito',
-                ['fases' => $fases] + $this->contextoKanban($kanban)
+                ['fases' => $fases, 'orden_casos' => $orden] + $this->contextoKanban($kanban)
             ));
         } catch (\Throwable $e) {
             return $this->respuestaErrorKanban($e, 'Error al listar el kanban paginado');
@@ -789,9 +819,11 @@ class FaseController extends Controller
         try {
             $user = auth('api')->user();
             $consultadoEn = $this->consultadoEn();
+            // Si cambio desde que el front abrio el tablero, el front descarta esta pagina y recarga
+            $orden = $this->ordenCasosTablero($request);
 
             // Se pide uno de mas para saber si quedan paginas, sin una segunda consulta
-            $kanban = $this->consultarKanban($request, $user, $fasId, $cursorId, $cursorIngreso, $perPage + 1);
+            $kanban = $this->consultarKanban($request, $user, $fasId, $cursorId, $cursorIngreso, $perPage + 1, $orden);
             $columna = collect($kanban['fases'])->firstWhere('fas_id', $fasId);
 
             $ids = $columna['ids'] ?? [];
@@ -811,6 +843,7 @@ class FaseController extends Controller
                 'cursor_ingreso' => count($ingresos) ? end($ingresos) : $cursorIngreso,
                 'hay_mas' => $hayMas,
                 'consultado_en' => $consultadoEn,
+                'orden_casos' => $orden,
             ] + $this->contextoKanban($kanban)));
         } catch (\Throwable $e) {
             return $this->respuestaErrorKanban($e, 'Error al listar la pagina de la fase');
@@ -832,7 +865,8 @@ class FaseController extends Controller
         try {
             $user = auth('api')->user();
             $consultadoEn = $this->consultadoEn();
-            $lista = $this->consultarLista($request, $user, $pagina, $tamanio);
+            $orden = $this->ordenCasosTablero($request);
+            $lista = $this->consultarLista($request, $user, $pagina, $tamanio, $orden);
 
             $log->logInfo(FaseController::class, 'Se listo con exito el modo lista paginado');
 
@@ -843,6 +877,7 @@ class FaseController extends Controller
                 'pagina' => $pagina,
                 'tamanio' => $tamanio,
                 'consultado_en' => $consultadoEn,
+                'orden_casos' => $orden,
             ] + $this->contextoKanban($lista)));
         } catch (\Throwable $e) {
             return $this->respuestaErrorKanban($e, 'Error al listar el modo lista paginado');
@@ -860,7 +895,8 @@ class FaseController extends Controller
 
         try {
             $user = auth('api')->user();
-            $lista = $this->consultarLista($request, $user, 1, self::TOPE_EXCEL_LISTA);
+            $orden = $this->ordenCasosTablero($request);
+            $lista = $this->consultarLista($request, $user, 1, self::TOPE_EXCEL_LISTA, $orden);
 
             $casos = empty($lista['ids'])
                 ? collect()
@@ -880,6 +916,7 @@ class FaseController extends Controller
                 'fases' => Fase::where('tab_id', (int) $request->input('tabId'))->get(['id', 'nombre']),
                 'total' => (int) $lista['total'],
                 'tope' => self::TOPE_EXCEL_LISTA,
+                'orden_casos' => $orden,
             ] + $this->contextoKanban($lista)));
         } catch (\Throwable $e) {
             return $this->respuestaErrorKanban($e, 'Error al exportar el modo lista');

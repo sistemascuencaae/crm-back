@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\crm;
 
+use App\Events\TableroOrdenCasosEvent;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\crm\Funciones;
 use App\Http\Resources\RespuestaApi;
@@ -49,6 +50,9 @@ class EstadosFormulasController extends Controller
         'TABLERO_YA_ES_DEL_TIPO' => 'El tablero ya es de este tipo de caso.',
         'TABLERO_EN_USO' => 'El tipo de caso todavía usa este tablero:',
         'FASE_ORIGEN_NO_EXISTE' => 'La fase de donde se copian las fórmulas no existe.',
+        // 11-dic: el orden de los casos (Ordenar fases) y el switch del tipo de caso, desde el editor.
+        'ORDEN_CASOS_INVALIDO' => 'El orden de los casos debe ser ASC o DESC.',
+        'CREAR_CASO_INVALIDO' => 'El valor de «Crear el caso al consultar el cliente» debe ser sí o no.',
     ];
 
     // 07-nov: el menú del editor, de donde salen las banderas Nuevo (create), Modificar (edit) y Eliminar (delete).
@@ -320,6 +324,8 @@ class EstadosFormulasController extends Controller
                 'tipo_caso_id' => (int) $tipo_caso_id,
                 'tab_id' => $request->input('tab_id'),
                 'fases' => is_array($fases) ? array_values($fases) : null,
+                // 11-dic: ASC o DESC, como en el Kanban; sin la clave (o null) no cambia. La base valida y audita.
+                'orden_casos' => $request->input('orden_casos'),
                 'auditoria' => $this->contextoAuditoriaForense($request),
             ];
             $fila = DB::selectOne('SELECT crm.fn_fase_ordenar(?::jsonb) AS resultado', [json_encode($datos, JSON_UNESCAPED_UNICODE)]);
@@ -327,7 +333,27 @@ class EstadosFormulasController extends Controller
             $cambiadas = (int) ($resultado->cambiadas ?? 0);
             $log->logInfo(EstadosFormulasController::class, 'Se ordenaron las fases del tablero ' . ($resultado->tab_id ?? '?') . ' (' . $cambiadas . ' cambiaron) desde el editor del flujo del tipo de caso con el ID: ' . $tipo_caso_id);
 
-            return response()->json(RespuestaApi::returnResultado('success', $cambiadas ? 'Se guardó el orden de las fases.' : 'El orden ya estaba así.', $resultado));
+            // 11-dic: cambió el orden de los casos: los tableros abiertos se recargan. Si el aviso falla, lo guardado queda.
+            $ordenCambiado = (bool) ($resultado->orden_cambiado ?? false);
+            if ($ordenCambiado) {
+                $log->logInfo(EstadosFormulasController::class, 'Orden de los casos del tablero ' . $resultado->tab_id . ': ' . $resultado->orden_casos . ' (editor del flujo)');
+                try {
+                    broadcast(new TableroOrdenCasosEvent((int) $resultado->tab_id, (string) $resultado->orden_casos));
+                } catch (\Throwable $e) {
+                    $log->logError(EstadosFormulasController::class, 'No se pudo avisar el nuevo orden de los casos del tablero ' . $resultado->tab_id, $e);
+                }
+            }
+
+            // return response()->json(RespuestaApi::returnResultado('success', $cambiadas ? 'Se guardó el orden de las fases.' : 'El orden ya estaba así.', $resultado)); QUITADO 11-dic: también el orden de los casos
+            if ($cambiadas && $ordenCambiado) {
+                $mensaje = 'Se guardó el orden de las fases y de los casos.';
+            } elseif ($ordenCambiado) {
+                $mensaje = 'Se guardó el orden de los casos.';
+            } else {
+                $mensaje = $cambiadas ? 'Se guardó el orden de las fases.' : 'El orden ya estaba así.';
+            }
+
+            return response()->json(RespuestaApi::returnResultado('success', $mensaje, $resultado));
         } catch (QueryException $e) {
             return $this->respuestaError($e, 'No se pudo guardar el orden de las fases.', 'Error al ordenar las fases desde el editor del flujo del tipo de caso con el ID: ' . $tipo_caso_id);
         } catch (Exception $e) {
@@ -335,6 +361,19 @@ class EstadosFormulasController extends Controller
 
             return response()->json(RespuestaApi::returnResultado('error', 'No se pudo guardar el orden de las fases.', $e->getMessage()));
         }
+    }
+
+    // Version 1.0 (11-dic): el switch «Crear el caso al consultar el cliente» del tipo de caso, desde el editor del flujo
+    // (crm.fn_tipo_caso_crear_caso_al_consultar_modificar). Se guarda al momento; Modificar (edit). Body
+    // {crear_caso_al_actualizar_cliente: true | false}. data = {id, crear_caso_al_actualizar_cliente}.
+    public function modificarCrearCasoAlConsultarFlujo(Request $request, $tipo_caso_id)
+    {
+        $exito = $request->input('crear_caso_al_actualizar_cliente') === true
+            ? 'Se prendió «Crear el caso al consultar el cliente».'
+            : 'Se apagó «Crear el caso al consultar el cliente».';
+
+        return $this->accionEditor($request, $tipo_caso_id, 'edit', 'fn_tipo_caso_crear_caso_al_consultar_modificar',
+            ['crear_caso_al_actualizar_cliente'], $exito, 'No se pudo guardar «Crear el caso al consultar el cliente».');
     }
 
     // Version 1.0 (07-nov, etapa 2): fases (con condiciones de movimientos), estados y respuestas de un tablero, con en

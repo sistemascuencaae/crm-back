@@ -1001,7 +1001,8 @@ Route::group(['prefix' => 'crm', 'middleware' => ['jwt.auth', 'usuario.activo', 
     // 07-nov: la URL era /listTiposCasoByTableroId/{tab_id}, que ya existe (TableroController, Mover casos) y quedaba tapada: renombrada.
     Route::get('/listTiposCasoUsanTablero/{tab_id}', [EstadosFormulasController::class, 'listTiposCasoUsanTablero']); // 07-nov: tipos de caso que usan un tablero (demo)
     Route::post('/crearFaseFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'crearFaseFlujo']); // 07-nov: nueva fase desde el editor del flujo (demo)
-    Route::post('/ordenarFasesFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'ordenarFasesFlujo']); // 07-nov: ordenar las fases de un tablero desde el editor (demo)
+    Route::post('/ordenarFasesFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'ordenarFasesFlujo']); // 07-nov: ordenar las fases de un tablero desde el editor (demo); 11-dic: también el orden de los casos
+    Route::post('/modificarCrearCasoAlConsultarFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'modificarCrearCasoAlConsultarFlujo']); // 11-dic: switch «Crear el caso al consultar el cliente» desde el editor (demo)
     // 07-nov (etapas 2 y 3 del editor de flujos, demo): configuración del tablero, tableros del tipo, copiar y revisar.
     Route::get('/listConfiguracionTableroFlujo/{tab_id}', [EstadosFormulasController::class, 'listConfiguracionTableroFlujo']);
     Route::post('/modificarFaseFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'modificarFaseFlujo']);
