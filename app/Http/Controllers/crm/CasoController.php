@@ -144,7 +144,8 @@ class CasoController extends Controller
             // // $newGrupo->nombre = 'GRUPO CASO ' . $caso->id;
             // // $newGrupo->uniqd = 'caso.grupo.' . $caso->id;
             // //$newGrupo->save();
-            $estadoInicial = Estados::where('tab_id', $caso->tablero_creacion_id)->where('tipo_estado_id', 1)->first();
+            // QUITADO 12-dic: $estadoInicial = Estados::where('tab_id', $caso->tablero_creacion_id)->where('tipo_estado_id', 1)->first();
+            $estadoInicial = Estados::where('tab_id', $caso->tablero_creacion_id)->where('tipo_estado_id', Estados::TIPO_INICIAL)->orderBy('id')->first(); // 12-dic: el Inicial, por id
             //--------------------
             $caso->estado_2 = $estadoInicial->id;
             $caso->nombre = 'CASO # ' . $caso->id;
@@ -1759,6 +1760,7 @@ class CasoController extends Controller
                         "caso_id" => $caso_id,
                         "est_caso_id" => $estado_2,
                         "estado_caso" => $caso->estadodos->nombre,
+                        "resultado_estado_id" => $caso->estadodos->resultado_estado_id, // 12-dic: el resultado del momento
                         "tiempo_cambio" => '00:00:00',
                         "fase" => $faseNueva->nombre,
                         "fase_id" => $fase_id,
@@ -1798,6 +1800,7 @@ class CasoController extends Controller
                         "caso_id" => $caso->id,
                         "est_caso_id" => $caso->estado_2,
                         "estado_caso" => $caso->estadodos->nombre,
+                        "resultado_estado_id" => $caso->estadodos->resultado_estado_id, // 12-dic: el resultado del momento
                         "tiempo_cambio" => '00:00:00',
                         "fase" => $caso->fase->nombre,
                         "fase_id" => $caso->fas_id,
@@ -2335,7 +2338,8 @@ class CasoController extends Controller
                     // 'tiempo_caso',
                 ])
                 ->whereHas('estadodos', function ($query) {
-                    $query->where('nombre', '!=', 'TERMINADO');
+                    // QUITADO 12-dic: $query->where('nombre', '!=', 'TERMINADO');
+                    $query->noTerminado(); // 12-dic: por marca
                 })
                 ->orderBy('id', 'desc')->get();
 
@@ -2383,7 +2387,8 @@ class CasoController extends Controller
                     // 'tiempo_caso',
                 ])
                 ->whereHas('estadodos', function ($query) {
-                    $query->where('nombre', 'TERMINADO');
+                    // QUITADO 12-dic: $query->where('nombre', 'TERMINADO');
+                    $query->terminado(); // 12-dic: por marca
                 })
                 ->orderBy('id', 'desc')->get();
 
@@ -2488,7 +2493,8 @@ class CasoController extends Controller
                 })
 
                 ->whereHas('estadodos', function ($query) {
-                    $query->where('nombre', 'PENDIENTE');
+                    // QUITADO 12-dic: $query->where('nombre', 'PENDIENTE');
+                    $query->where('tipo_estado_id', Estados::TIPO_INICIAL); // 12-dic: por marca
                 })
                 ->with([
                     'user',
@@ -2506,7 +2512,8 @@ class CasoController extends Controller
                     'tablero',
                     'fase.tablero',
                     'estadodos' => function ($query) {
-                        $query->where('nombre', 'PENDIENTE');
+                        // QUITADO 12-dic: $query->where('nombre', 'PENDIENTE');
+                        $query->where('tipo_estado_id', Estados::TIPO_INICIAL); // 12-dic: por marca
                     },
                     'tipocaso' => function ($query) {
                         $query->select('*', DB::raw("
@@ -2806,7 +2813,8 @@ class CasoController extends Controller
                 $caso->fecha_ingreso_fase = now(); // orden de llegada: entra a su primera fase ahora
                 $caso->save();
 
-                $estadoInicial = Estados::where('tab_id', $caso->tablero_creacion_id)->where('tipo_estado_id', 1)->first();
+                // QUITADO 12-dic: $estadoInicial = Estados::where('tab_id', $caso->tablero_creacion_id)->where('tipo_estado_id', 1)->first();
+                $estadoInicial = Estados::where('tab_id', $caso->tablero_creacion_id)->where('tipo_estado_id', Estados::TIPO_INICIAL)->orderBy('id')->first(); // 12-dic: el Inicial, por id
 
                 //--------------------
                 $caso->estado_2 = $estadoInicial->id;

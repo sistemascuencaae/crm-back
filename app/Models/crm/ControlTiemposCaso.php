@@ -23,6 +23,7 @@ class ControlTiemposCaso extends Model
         "usuario",
         "tab_id",
         "tablero",
+        "resultado_estado_id", // 12-dic: el resultado del estado en ese momento
     ];
 
     public function setCreatedAtAttribute($value)
@@ -40,5 +41,11 @@ class ControlTiemposCaso extends Model
     {
         return $this->belongsTo(Caso::class, "caso_id");
     } 
+
+    // 12-dic: resultado guardado en el historial (Aprobado o Rechazado)
+    public function resultadoEstado()
+    {
+        return $this->belongsTo(ResultadoEstado::class, "resultado_estado_id", "id");
+    }
 
 }

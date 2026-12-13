@@ -29,6 +29,8 @@ class Access extends Model
         'rutaje',
         'canal_cliente',
         'ver_costos',
+        // 12-dic: acceso directo en el Inicio del perfil (solo cuenta con Ejecutar) o bloque INICIO-* marcado.
+        'inicio',
     ];
 
     // protected $hidden = [

@@ -185,7 +185,8 @@ class TableroController extends Controller
                     "nombre" => 'TERMINADO',
                     "estado" => true,
                     "tab_id" => $tablero->id,
-                    "tipo_estado_id" => 1
+                    // QUITADO 12-dic: "tipo_estado_id" => 1 (la misma marca que PENDIENTE)
+                    "tipo_estado_id" => Estados::TIPO_FINAL // 12-dic: nace como Final
                 ]);
 
                 DB::insert("INSERT INTO crm.fase
@@ -1219,7 +1220,8 @@ class TableroController extends Controller
                 'estadodos'
             ])
             ->whereHas('estadodos', function ($query) {
-                $query->where('nombre', '!=', 'TERMINADO');
+                // QUITADO 12-dic: $query->where('nombre', '!=', 'TERMINADO');
+                $query->noTerminado(); // 12-dic: por marca
             });
 
         if ($tab_id !== null) {
@@ -1302,7 +1304,8 @@ class TableroController extends Controller
                 ->whereBetween('fecha_inicio', [$fechaInicio, $fechaFin])
                 ->with(['estadodos'])
                 ->whereHas('estadodos', function ($query) {
-                    $query->where('nombre', '!=', 'TERMINADO');
+                    // QUITADO 12-dic: $query->where('nombre', '!=', 'TERMINADO');
+                    $query->noTerminado(); // 12-dic: por marca
                 });
 
             $data = $query->get();
@@ -1326,7 +1329,8 @@ class TableroController extends Controller
                     'estadodos'
                 ])
                 ->whereHas('estadodos', function ($query) {
-                    $query->where('nombre', '!=', 'TERMINADO');
+                    // QUITADO 12-dic: $query->where('nombre', '!=', 'TERMINADO');
+                    $query->noTerminado(); // 12-dic: por marca
                 })
                 ->get();
 

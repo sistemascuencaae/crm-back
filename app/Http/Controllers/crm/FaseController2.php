@@ -4,6 +4,7 @@ namespace App\Http\Controllers\crm;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\RespuestaApi;
+use App\Models\crm\Estados;
 use App\Models\crm\Fase;
 use Carbon\Carbon;
 use Exception;
@@ -100,7 +101,10 @@ class FaseController2 extends Controller
                                 $subquery->select(DB::raw(1))
                                     ->from('crm.estados_caso as ec')
                                     ->whereColumn('ec.id', 'crm.caso.estado_2')
-                                    ->where('ec.nombre', 'TERMINADO');
+                                    // QUITADO 12-dic: ->where('ec.nombre', 'TERMINADO');
+                                    // 12-dic: por marca, Final sin Rechazado
+                                    ->where('ec.tipo_estado_id', Estados::TIPO_FINAL)
+                                    ->whereRaw('ec.resultado_estado_id IS DISTINCT FROM ?', [Estados::RESULTADO_RECHAZADO]);
                             });
                         }
                     },

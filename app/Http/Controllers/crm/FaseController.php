@@ -8,6 +8,7 @@ use App\Http\Resources\crm\Funciones;
 use App\Http\Resources\RespuestaApi;
 use App\Models\crm\Caso;
 use App\Models\crm\CondicionesFaseMover;
+use App\Models\crm\Estados;
 use App\Models\crm\Fase;
 use App\Models\crm\Tablero;
 use Carbon\Carbon;
@@ -346,7 +347,8 @@ class FaseController extends Controller
             //'caso.estadodos',
             'caso.estadodos' => function ($query) use ($tipoTablero) {
                 if ($tipoTablero == 'KANBAN') {
-                    $query->where('nombre', '<>', 'TERMINADO');
+                    // QUITADO 12-dic: $query->where('nombre', '<>', 'TERMINADO');
+                    $query->noTerminado(); // 12-dic: por marca
                 } else {
                     $query->whereNotNull('nombre');
                 }
@@ -454,7 +456,8 @@ class FaseController extends Controller
                                     // Si el tipo de tablero es KANBAN, se excluyen los casos con estado TERMINADO
                                     $query->whereDoesntHave('estadodos', function ($subquery) {
                                         // $subquery->where('nombre', 'TERMINADO');
-                                        $subquery->whereIn('nombre', ['TERMINADO', 'Rechazado']);
+                                        // QUITADO 12-dic: $subquery->whereIn('nombre', ['TERMINADO', 'Rechazado']);
+                                        $subquery->where('tipo_estado_id', Estados::TIPO_FINAL); // 12-dic: esconde los Finales
                                     });
                                     break;
 
@@ -462,7 +465,8 @@ class FaseController extends Controller
                                 case 3: // Super usuario
                                     // Si el tipo de tablero es KANBAN, se excluyen los casos con estado TERMINADO y Rechazado
                                     $query->whereDoesntHave('estadodos', function ($subquery) {
-                                        $subquery->whereIn('nombre', ['TERMINADO', 'Rechazado']);
+                                        // QUITADO 12-dic: $subquery->whereIn('nombre', ['TERMINADO', 'Rechazado']);
+                                        $subquery->where('tipo_estado_id', Estados::TIPO_FINAL); // 12-dic: esconde los Finales
                                     });
                                     break;
 
@@ -474,7 +478,8 @@ class FaseController extends Controller
                                     });
                                     // Si el tipo de tablero es KANBAN, se excluyen los casos con estado TERMINADO y Rechazado
                                     $query->whereDoesntHave('estadodos', function ($subquery) {
-                                        $subquery->whereIn('nombre', ['TERMINADO', 'Rechazado']);
+                                        // QUITADO 12-dic: $subquery->whereIn('nombre', ['TERMINADO', 'Rechazado']);
+                                        $subquery->where('tipo_estado_id', Estados::TIPO_FINAL); // 12-dic: esconde los Finales
                                     });
                                     break;
 
@@ -486,7 +491,8 @@ class FaseController extends Controller
                                     });
                                     // Si el tipo de tablero es KANBAN, se excluyen los casos con estado TERMINADO
                                     $query->whereDoesntHave('estadodos', function ($subquery) {
-                                        $subquery->whereIn('nombre', ['TERMINADO', 'Rechazado']);
+                                        // QUITADO 12-dic: $subquery->whereIn('nombre', ['TERMINADO', 'Rechazado']);
+                                        $subquery->where('tipo_estado_id', Estados::TIPO_FINAL); // 12-dic: esconde los Finales
                                     });
                                     break;
                             }
