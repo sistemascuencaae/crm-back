@@ -3,6 +3,9 @@
 namespace App\Http\Controllers\ecommerce;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\paginaWeb\ConfiguracionTiendaController;
+use App\Http\Controllers\paginaWeb\FooterTiendaController;
+use App\Http\Controllers\paginaWeb\HeaderTiendaController;
 use App\Http\Controllers\paginaWeb\PaginasTiendaController;
 use App\Http\Resources\RespuestaApi;
 use App\Servicios\PaginaWeb\ArchivosPaginaWeb;
@@ -150,7 +153,7 @@ class PaginasController extends Controller
             // El bloque 'auditoria' va dentro del jsonb: la función lo usa para la auditoría forense y para el usu_id.
             $resultado = DB::selectOne('SELECT ecommerce.fn_pagina_add(?::jsonb) AS pag_id', [json_encode($payload + ['auditoria' => $this->contextoAuditoriaForense($request)])]);
 
-            PaginasTiendaController::limpiarCache();
+            $this->limpiarCachesTienda();
 
             return response()->json(RespuestaApi::returnResultado('success', 'Página creada con éxito', ['pag_id' => $resultado->pag_id]));
         } catch (QueryException $e) {
@@ -179,7 +182,7 @@ class PaginasController extends Controller
         try {
             $resultado = DB::selectOne('SELECT ecommerce.fn_pagina_edit(?::jsonb) AS pag_id', [json_encode($payload + ['auditoria' => $this->contextoAuditoriaForense($request)])]);
 
-            PaginasTiendaController::limpiarCache();
+            $this->limpiarCachesTienda();
 
             return response()->json(RespuestaApi::returnResultado('success', 'Página modificada con éxito', ['pag_id' => $resultado->pag_id]));
         } catch (QueryException $e) {
@@ -212,7 +215,7 @@ class PaginasController extends Controller
             // En su propio bloque (como las altas de SeccionesController): si falla, se deshace antes de armar el mensaje.
             $resultado = DB::transaction(fn() => DB::selectOne('SELECT ecommerce.fn_pagina_clonar(?::jsonb) AS pag_id', [json_encode($payload + ['auditoria' => $this->contextoAuditoriaForense($request)])]));
 
-            PaginasTiendaController::limpiarCache();
+            $this->limpiarCachesTienda();
 
             return response()->json(RespuestaApi::returnResultado('success', 'Página clonada con éxito', ['pag_id' => $resultado->pag_id]));
         } catch (QueryException $e) {
@@ -249,7 +252,7 @@ class PaginasController extends Controller
         try {
             $resultado = DB::selectOne('SELECT ecommerce.fn_pagina_papelera(?::jsonb) AS pag_id', [json_encode(['pag_id' => $id, 'auditoria' => $this->contextoAuditoriaForense($request)])]);
 
-            PaginasTiendaController::limpiarCache();
+            $this->limpiarCachesTienda();
 
             return response()->json(RespuestaApi::returnResultado('success', 'Página enviada a la papelera', ['pag_id' => $resultado->pag_id]));
         } catch (QueryException $e) {
@@ -271,7 +274,7 @@ class PaginasController extends Controller
                 'pag_id' => $id, 'pag_inicio' => $request->boolean('pag_inicio'), 'auditoria' => $this->contextoAuditoriaForense($request),
             ])]);
 
-            PaginasTiendaController::limpiarCache();
+            $this->limpiarCachesTienda();
 
             return response()->json(RespuestaApi::returnResultado('success',
                 $request->boolean('pag_inicio') ? 'Ahora es la página de inicio de la tienda' : 'Ya no es la página de inicio',
@@ -287,7 +290,7 @@ class PaginasController extends Controller
         try {
             $resultado = DB::selectOne('SELECT ecommerce.fn_pagina_restaurar(?::jsonb) AS pag_id', [json_encode(['pag_id' => $id, 'auditoria' => $this->contextoAuditoriaForense($request)])]);
 
-            PaginasTiendaController::limpiarCache();
+            $this->limpiarCachesTienda();
 
             return response()->json(RespuestaApi::returnResultado('success', 'Página restaurada con éxito', ['pag_id' => $resultado->pag_id]));
         } catch (QueryException $e) {
@@ -377,5 +380,16 @@ class PaginasController extends Controller
             'user_agent' => $request->userAgent(),
             'request_id' => (string) Str::uuid(),
         ];
+    }
+
+    // Una página cambió (ruta, activa, inicio, papelera): la tienda lo ve en la próxima petición. Además de las páginas,
+    // se borra lo que tiene links a páginas (header, footer y configuración): sus links guardan el número de la página y
+    // la ruta se calcula al leer (ecommerce.fn_enlace_ruta), pero lo ya leído queda 60 s en caché con la ruta vieja.
+    private function limpiarCachesTienda(): void
+    {
+        PaginasTiendaController::limpiarCache();
+        HeaderTiendaController::limpiarCache();
+        FooterTiendaController::limpiarCache();
+        ConfiguracionTiendaController::limpiarCache();
     }
 }

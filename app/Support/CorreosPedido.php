@@ -3,19 +3,25 @@
 namespace App\Support;
 
 use App\Models\mail\SendMailPedido;
+use App\Models\mail\SendMailPedidoProveedor;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Throwable;
 
 /**
- * Envía los correos del pedido que la base dejó anotados (ecommerce.pedidos_correos): COMPRA, ENVIADO, EN_REPARTO,
- * ENTREGADO y CANCELADO. Se llama justo después de cada acción (pagar, despachar, entregar, rechazar, leer el rastreo)
- * y en la revisión de cada hora (tienda:seguimiento-pedidos), que reintenta los que fallaron (hasta 5 veces).
- * Un correo que falla no detiene la acción: queda anotado con el error.
+ * Envía los correos del pedido que la base dejó anotados (ecommerce.pedidos_correos):
+ *   - al cliente: COMPRA (del pedido); ENVIADO, EN_REPARTO y ENTREGADO (de cada paquete);
+ *   - al proveedor: PROVEEDOR_NUEVO (tiene un pedido). Le llega a cada usuario activo ligado al proveedor (el correo
+ *     de su usuario del CRM); qué usuarios y qué datos ve lo decide la base (fn_pedido_correos_pendientes).
+ * Se llama justo después de cada acción y en la revisión de cada hora (tienda:seguimiento-pedidos), que reintenta los
+ * que fallaron (hasta 5 veces). Un correo que falla no detiene la acción: queda anotado con el error.
  */
 class CorreosPedido
 {
+    // Pantalla del proveedor en el CRM (el botón del correo)
+    private const RUTA_CRM_PROVEEDOR = '/ae/dropshipping/DROPSHIPPING-PEDIDOS';
+
     // $pedId: los de ese pedido; null: todos los pendientes. Devuelve cuántos salieron.
     public static function enviarPendientes(?int $pedId = null): int
     {
@@ -29,20 +35,31 @@ class CorreosPedido
         }
 
         foreach ($pendientes as $c) {
-            $pedido = json_decode($c->pedido, true);
-            $error = null;
+            $pedido  = json_decode($c->pedido, true);
+            $correos = json_decode($c->correos, true) ?: [];
+            $error   = null;
             try {
-                Mail::to($c->correo)->send(new SendMailPedido((object) [
+                if ($correos === []) {
+                    throw new \RuntimeException('El proveedor no tiene usuarios activos con correo.');
+                }
+                $datos = (object) [
                     'tipo'   => $c->tipo,
                     'nombre' => $c->nombre,
                     'pedido' => $pedido,
-                    'enlace' => rtrim(config('app.tienda_url'), '/') . '/mis-pedidos/' . $pedido['ped_id'],
-                ]));
+                    'envio'  => $c->envio !== null ? json_decode($c->envio, true) : null,
+                ];
+                if ($c->destino === 'PROVEEDOR') {
+                    $datos->enlace = rtrim(config('app.crm_url'), '/') . self::RUTA_CRM_PROVEEDOR;
+                    Mail::to($correos)->send(new SendMailPedidoProveedor($datos));
+                } else {
+                    $datos->enlace = rtrim(config('app.tienda_url'), '/') . '/mis-pedidos/' . $pedido['ped_id'];
+                    Mail::to($correos)->send(new SendMailPedido($datos));
+                }
                 $enviados++;
             } catch (Throwable $e) {
-                // Sin la dirección del cliente en el log
+                // Sin las direcciones de correo en el log
                 $error = preg_replace('/[^\s<>"\']+@[^\s<>"\']+/', '***', $e->getMessage());
-                Log::error('No se pudo enviar el correo del pedido', ['ped_id' => $pedido['ped_id'], 'tipo' => $c->tipo, 'error' => $error]);
+                Log::error('No se pudo enviar el correo del pedido', ['ped_id' => $pedido['ped_id'] ?? null, 'tipo' => $c->tipo, 'error' => $error]);
             }
 
             try {

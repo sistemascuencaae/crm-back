@@ -139,7 +139,8 @@ class ProductosTiendaController extends Controller
             $registros = $filas['registros'];
 
             $resultado = [
-                'registros' => array_map(fn ($f) => $this->tarjeta($f), $registros),
+                // es_oferta: con todas las ofertas, cada oferta es su tarjeta (lleva cli_id: abre y agrega esa oferta)
+                'registros' => array_map(fn ($f) => $this->tarjeta($f, (bool) ($f->es_oferta ?? false)), $registros),
                 'total'     => (int) ($registros[0]->total_registros ?? 0),
                 'pagina'    => $pagina,
                 'tamanio'   => $tamanio,
@@ -208,15 +209,18 @@ class ProductosTiendaController extends Controller
         }
     }
 
-    // GET public/productos/{proId}   → {producto (con cuotas: [{plazo, cuota}]), relacionados}
+    // GET public/productos/{proId}?ref=REF   → {producto (con cuotas: [{plazo, cuota}]), relacionados}
+    // ref: la oferta que se ve ("8008159" la nuestra, "8008159-9175744" la de un proveedor); sin ref, la predeterminada.
+    // producto.ofertas: las otras ofertas como tarjetas.
     // El producto sale de ecommerce.fn_producto_tienda_detalle (solo si se vende en la tienda) y los relacionados de
     // ecommerce.fn_producto_tienda_relacionados. Si no se vende: code 404 en el cuerpo (HTTP 200), status 'error' y data
     // null; la tienda muestra "Producto no disponible". Una falla interna responde code 500 en el cuerpo (también
     // HTTP 200): así la tienda los distingue.
-    public function detalle(int $proId)
+    public function detalle(Request $request, int $proId)
     {
         try {
-            $p = DB::selectOne('SELECT * FROM ecommerce.fn_producto_tienda_detalle(?)', [$proId]);
+            $ref = $request->query('ref');
+            $p = DB::selectOne('SELECT * FROM ecommerce.fn_producto_tienda_detalle(?, ?)', [$proId, is_string($ref) ? mb_substr($ref, 0, 30) : null]);
 
             if ($p === null) {
                 // RespuestaApi no deja elegir el código del error (siempre 500): se reemplaza solo el code
@@ -234,8 +238,8 @@ class ProductosTiendaController extends Controller
                     'producto'     => [
                         'pro_id'          => (int) $p->pro_id,
                         'codigo'          => $p->codigo,
-                        // Dropshipping: cli_id-código del proveedor de la oferta que gana (null = sin proveedor)
-                        'codigo_proveedor' => $p->codigo_proveedor,
+                        // REF que ve el cliente: pro_id, o pro_id-cli_id si lo envía un proveedor
+                        'referencia'      => $p->referencia,
                         'nombre'          => $p->nombre,
                         'descripcion'     => $p->descripcion,
                         // La descripción completa (documento del CRM, HTML ya limpio); null si no tiene → se usa
@@ -248,6 +252,8 @@ class ProductosTiendaController extends Controller
                         'tpr_id'          => (int) $p->tpr_id,
                         'categoria'       => $p->categoria,
                         'destacado'       => (bool) $p->destacado,
+                        // En oferta (producto.pro_oferta): etiqueta "Oferta", como en las tarjetas
+                        'oferta'          => (bool) ($p->oferta ?? false),
                         'imagenes'        => $this->imagenes($p->imagenes),
                         'ficha'           => json_decode($p->ficha ?? '[]', true) ?? [],
                         'precio'          => $p->precio !== null ? (float) $p->precio : null,
@@ -256,6 +262,8 @@ class ProductosTiendaController extends Controller
                         'camino'          => json_decode($p->camino ?? '[]', true) ?? [],
                         // Su vista 360° (si se muestra en la tienda): las fotos en su orden con el servidor; [] = sin botón 360°
                         'vista_360'       => array_map(fn ($ruta) => url($ruta), json_decode($p->vista_360 ?? '[]', true) ?? []),
+                        // Quién envía la oferta que se ve (null = nosotros): el carrito agrega esa
+                        'cli_id'          => $p->cli_id === null ? null : (int) $p->cli_id,
                         'cuotas'          => array_map(fn ($c) => ['plazo' => (int) $c->plazo, 'cuota' => (float) $c->cuota], $cuotas),
                         'marca'           => $p->mar_id === null ? null : [
                             'mar_id' => (int) $p->mar_id,
@@ -433,11 +441,12 @@ class ProductosTiendaController extends Controller
     /**
      * La tarjeta de un producto, de una fila de las funciones de la tienda (traen precio, stock y es_moto):
      *   {pro_id, codigo, nombre, marca, tpr_id, categoria, imagenes: [url…], destacado, oferta, precio, precio_anterior,
-     *    stock, es_moto}
+     *    stock, es_moto, referencia}
      */
-    private function tarjeta(object $f): array
+    // conOferta: la tarjeta es una oferta (lleva quién la envía: cli_id, null = nosotros)
+    private function tarjeta(object $f, bool $conOferta = false): array
     {
-        return [
+        $tarjeta = [
             'pro_id'          => (int) $f->pro_id,
             'codigo'          => $f->pro_codigo,
             'nombre'          => $f->pro_nombre,
@@ -451,7 +460,14 @@ class ProductosTiendaController extends Controller
             'precio_anterior' => $f->precio_anterior !== null ? (float) $f->precio_anterior : null,
             'stock'           => (float) $f->stock,
             'es_moto'         => (bool) ($f->es_moto ?? false),
+            // REF que ve el cliente: pro_id, o pro_id-cli_id si lo envía un proveedor (ecommerce.fn_producto_tienda_referencia)
+            'referencia'      => $f->referencia ?? null,
         ];
+        if ($conOferta) {
+            $tarjeta['cli_id'] = isset($f->cli_id) ? (int) $f->cli_id : null;
+        }
+
+        return $tarjeta;
     }
 
     /**

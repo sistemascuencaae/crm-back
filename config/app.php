@@ -57,6 +57,9 @@ return [
     // Dirección de la tienda web: los enlaces de los correos a los clientes apuntan aquí
     'tienda_url' => env('TIENDA_URL', 'http://localhost:4500'),
 
+    // Dirección del CRM: el botón de los correos a los proveedores (Dropshipping > Pedidos) apunta aquí
+    'crm_url' => env('CRM_URL', 'http://localhost:4200'),
+
     'asset_url' => env('ASSET_URL', null),
 
     /*

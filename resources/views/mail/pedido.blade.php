@@ -1,17 +1,24 @@
 {{-- Correo del pedido al cliente de la tienda (App\Models\mail\SendMailPedido). Un solo diseño para los 5 tipos:
-     COMPRA, ENVIADO, EN_REPARTO, ENTREGADO y CANCELADO. Hecho con tablas y estilos en línea (así lo leen Gmail y Outlook). --}}
+     COMPRA (del pedido completo); ENVIADO, EN_REPARTO y ENTREGADO (de un paquete: $object->envio, con su
+     guía y sus productos; un pedido puede llegar en varios paquetes). Tablas y estilos en línea (Gmail y Outlook). --}}
 @php
     $p = $object->pedido;
     $e = $p['entrega'];
+    $g = $object->envio ?? null;                              // el paquete (solo enviado / en reparto / entregado)
+    $variosPaquetes = (int) ($p['envios_total'] ?? 1) > 1;
+    $paquete = $g && (int) ($g['de'] ?? 1) > 1 ? 'Paquete ' . $g['numero'] . ' de ' . $g['de'] : null;
     $dinero = fn ($v) => '$' . number_format((float) $v, 2, ',', '.');
     $textos = [
-        'COMPRA'     => ['titulo' => '¡Gracias por tu compra!', 'texto' => 'Recibimos tu pedido y tu pago. Te avisaremos por correo cuando tu paquete sea enviado.'],
+        'COMPRA'     => ['titulo' => '¡Gracias por tu compra!', 'texto' => $variosPaquetes
+                            ? 'Recibimos tu pedido y tu pago. Tu pedido llegará en ' . $p['envios_total'] . ' paquetes: te avisaremos por correo cuando salga cada uno.'
+                            : 'Recibimos tu pedido y tu pago. Te avisaremos por correo cuando tu paquete sea enviado.'],
         'ENVIADO'    => ['titulo' => 'Tu paquete ha sido enviado', 'texto' => 'Tu pedido ya va en camino. Puedes seguir cada movimiento con el número de guía.'],
         'EN_REPARTO' => ['titulo' => 'Tu paquete está en reparto', 'texto' => 'Tu paquete salió a entrega y llegará pronto. Ten a mano tu cédula para recibirlo.'],
         'ENTREGADO'  => ['titulo' => 'Tu paquete fue entregado', 'texto' => '¡Esperamos que disfrutes tu compra! Gracias por confiar en nosotros.'],
-        'CANCELADO'  => ['titulo' => 'Tu pedido fue cancelado', 'texto' => 'Lo sentimos, no pudimos atender tu pedido. Nos comunicaremos contigo para la devolución de tu dinero.'],
     ][$object->tipo];
-    $conGuia = in_array($object->tipo, ['ENVIADO', 'EN_REPARTO', 'ENTREGADO'], true) && !empty($p['guia']);
+    $conGuia = $g !== null && !empty($g['guia']);
+    // En los correos de un paquete, solo sus productos (sin los totales del pedido)
+    $items = $g !== null ? ($g['items'] ?? []) : $p['items'];
     $lugar = implode(', ', array_filter([$e['parroquia'] ?? null, $e['ciudad'] ?? null, $e['provincia'] ?? null]));
 @endphp
 <!DOCTYPE html>
@@ -52,6 +59,9 @@
                                 <tr>
                                     <td style="padding:12px 16px; font-size:14px;">
                                         Pedido <strong>{{ $p['numero'] }}</strong>
+                                        @if ($paquete)
+                                            <span style="color:#6B7280;"> · {{ $paquete }}</span>
+                                        @endif
                                         @if (!empty($p['pagado_en']))
                                             <span style="color:#6B7280;"> · {{ \Illuminate\Support\Carbon::parse($p['pagado_en'])->timezone('America/Guayaquil')->format('d/m/Y') }}</span>
                                         @endif
@@ -62,19 +72,6 @@
                         </td>
                     </tr>
 
-                    {{-- Cancelado: el motivo --}}
-                    @if ($object->tipo === 'CANCELADO' && !empty($p['anulado_motivo']))
-                        <tr>
-                            <td style="padding:16px 24px 0;">
-                                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#FDECEE; border-radius:8px;">
-                                    <tr>
-                                        <td style="padding:12px 16px; font-size:14px; color:#9B0D18;"><strong>Motivo:</strong> {{ $p['anulado_motivo'] }}</td>
-                                    </tr>
-                                </table>
-                            </td>
-                        </tr>
-                    @endif
-
                     {{-- Envío: transportista, guía y rastreo --}}
                     @if ($conGuia)
                         <tr>
@@ -82,12 +79,12 @@
                                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #E5E7EB; border-radius:8px;">
                                     <tr>
                                         <td style="padding:14px 16px; font-size:14px; line-height:1.5;">
-                                            Enviado con <strong>{{ $p['transportista'] }}</strong><br>
-                                            Número de guía: <strong>{{ $p['guia'] }}</strong>
+                                            Enviado con <strong>{{ $g['transportista'] }}</strong><br>
+                                            Número de guía: <strong>{{ $g['guia'] }}</strong>
                                         </td>
-                                        @if (!empty($p['rastreo_url']) && $object->tipo !== 'ENTREGADO')
+                                        @if (!empty($g['rastreo_url']) && $object->tipo !== 'ENTREGADO')
                                             <td align="right" style="padding:14px 16px;">
-                                                <a href="{{ $p['rastreo_url'] }}" target="_blank"
+                                                <a href="{{ $g['rastreo_url'] }}" target="_blank"
                                                     style="display:inline-block; padding:10px 18px; border:1px solid #DF1122; border-radius:999px; color:#DF1122; font-size:13px; font-weight:bold; text-decoration:none;">Rastrear paquete</a>
                                             </td>
                                         @endif
@@ -108,9 +105,9 @@
                     {{-- Productos --}}
                     <tr>
                         <td style="padding:20px 24px 0;">
-                            <h2 style="margin:0 0 8px; font-size:16px;">Productos</h2>
+                            <h2 style="margin:0 0 8px; font-size:16px;">{{ $g !== null && $variosPaquetes ? 'Productos de este paquete' : 'Productos' }}</h2>
                             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;">
-                                @foreach ($p['items'] as $i)
+                                @foreach ($items as $i)
                                     <tr>
                                         <td style="padding:10px 0; border-bottom:1px solid #E5E7EB; line-height:1.4;">
                                             {{ $i['nombre'] }}<br>
@@ -119,6 +116,7 @@
                                         <td align="right" valign="top" style="padding:10px 0 10px 12px; border-bottom:1px solid #E5E7EB; white-space:nowrap; font-weight:bold;">{{ $dinero($i['subtotal']) }}</td>
                                     </tr>
                                 @endforeach
+                                @if ($g === null)
                                 <tr>
                                     <td style="padding:10px 0 2px; color:#6B7280;">Subtotal</td>
                                     <td align="right" style="padding:10px 0 2px;">{{ $dinero($p['subtotal']) }}</td>
@@ -131,6 +129,7 @@
                                     <td style="padding:8px 0 0; font-weight:bold; font-size:16px;">Total</td>
                                     <td align="right" style="padding:8px 0 0; font-weight:bold; font-size:16px;">{{ $dinero($p['total']) }}</td>
                                 </tr>
+                                @endif
                             </table>
                         </td>
                     </tr>

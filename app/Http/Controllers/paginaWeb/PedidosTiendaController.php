@@ -36,6 +36,7 @@ class PedidosTiendaController extends Controller
         'PARROQUIA_INVALIDA'      => 'Elige la provincia, la ciudad y la parroquia de la lista.',
         'IDENTIFICACION_INVALIDA' => 'La cédula o RUC no es válida.',
         'PEDIDO_NO_EXISTE'        => 'No encontramos ese pedido.',
+        'ENVIO_NO_EXISTE'         => 'No encontramos ese paquete.',
         'PEDIDO_NO_POR_PAGAR'     => 'Este pedido ya no se puede pagar.',
         'PAGO_NO_DISPONIBLE'      => 'El pago todavía no está disponible.',
     ];
@@ -159,30 +160,40 @@ class PedidosTiendaController extends Controller
         }
     }
 
-    // GET public/pagina-web/pedidos/{id}/rastreo → el movimiento del envío que publica la transportista:
+    // GET public/pagina-web/pedidos/envios/{penId}/rastreo → el movimiento de un paquete que publica la transportista
+    // (un pedido puede llegar en varios paquetes, cada uno con su guía):
     //   {disponible, estado_actual, origen, destino, movimientos: [{estado, fecha, detalle}], consultado_en, url}
     // disponible = false: no hay nada que mostrar (sin despachar, transportista sin lector o su página no se pudo leer):
     // la tienda deja solo el enlace. La lectura se guarda 30 minutos (ecommerce.pedidos_rastreos); si la página falla se
     // muestra la última que hubo.
-    public function rastreo(Request $request, int $pedId)
+    public function rastreo(Request $request, int $penId)
     {
         try {
             $r = json_decode(DB::selectOne('SELECT ecommerce.fn_pedido_rastreo_ver(?::jsonb) AS r', [json_encode([
-                'ped_id' => $pedId, 'clw_id' => $this->clwId($request),
+                'pen_id' => $penId, 'clw_id' => $this->clwId($request),
             ])])->r, true);
 
             $datos = $r['datos'];
             $consultadoEn = $r['consultado_en'];
+            $pedidoActualizado = null;
             if ($r['lector'] !== null && !$r['vigente']) {
                 $leido = RastreoTransportista::leer($r['lector'], $r['url']);
                 if ($leido !== null) {
-                    // Si la lectura dice "en reparto" o "entregado", la base cambia el pedido y anota su correo
+                    $antes = DB::selectOne('SELECT ped_id, pen_estado FROM ecommerce.pedidos_envios WHERE pen_id = ?', [$penId]);
+                    // Si la lectura dice "en reparto" o "entregado", la base cambia el paquete (y el pedido) y anota su correo
                     DB::selectOne('SELECT ecommerce.fn_pedido_rastreo_guardar(?::jsonb)', [json_encode([
-                        'ped_id' => $pedId, 'guia' => $r['guia'], 'datos' => $leido,
+                        'pen_id' => $penId, 'guia' => $r['guia'], 'datos' => $leido,
                     ], JSON_UNESCAPED_UNICODE)]);
-                    CorreosPedido::enviarPendientes($pedId);
+                    CorreosPedido::enviarPendientes((int) $antes->ped_id);
                     $datos = $leido;
                     $consultadoEn = now()->toIso8601String();
+
+                    // Si el paquete cambió de estado, va el pedido como quedó en la base: la tienda lo repinta (sus pasos
+                    // y su estado) sin recargar, y coincide con el movimiento que acaba de leer.
+                    $ahora = DB::selectOne('SELECT pen_estado FROM ecommerce.pedidos_envios WHERE pen_id = ?', [$penId]);
+                    if ($ahora->pen_estado !== $antes->pen_estado) {
+                        $pedidoActualizado = $this->detalle($request, (int) $antes->ped_id);
+                    }
                 }
             }
 
@@ -194,6 +205,7 @@ class PedidosTiendaController extends Controller
                 'movimientos'   => $datos['movimientos'] ?? [],
                 'consultado_en' => $datos !== null ? $consultadoEn : null,
                 'url'           => $r['url'],
+                'pedido'        => $pedidoActualizado,   // null si el paquete no cambió
             ]));
         } catch (QueryException $e) {
             return $this->error($e, 'No se pudo consultar el movimiento del envío');
@@ -210,6 +222,9 @@ class PedidosTiendaController extends Controller
         }
         $p = json_decode($fila->p, true);
         $p['items'] = $this->conImagenes($p['items']);
+        foreach ($p['envios'] ?? [] as $k => $envio) {
+            $p['envios'][$k]['items'] = $this->conImagenes($envio['items'] ?? []);
+        }
 
         return $p;
     }

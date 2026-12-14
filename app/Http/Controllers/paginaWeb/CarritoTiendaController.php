@@ -58,7 +58,8 @@ class CarritoTiendaController extends Controller
         }
     }
 
-    // POST public/pagina-web/carrito/lineas   {pro_id, cantidad}  (si ya estaba, suma)
+    // POST public/pagina-web/carrito/lineas   {pro_id, cantidad, cli_id?}  (si ya estaba, suma). cli_id elige la oferta
+    // (null = la nuestra) cuando la tienda muestra todas; sin cli_id, la predeterminada.
     public function agregar(Request $request)
     {
         [$dueno, $token] = $this->duenoParaAgregar($request);
@@ -66,26 +67,26 @@ class CarritoTiendaController extends Controller
         return $this->escribir('fn_carrito_agregar', $dueno, $this->linea($request), 'Producto agregado al carrito', 'No se pudo agregar el producto', $token);
     }
 
-    // PUT public/pagina-web/carrito/lineas/{proId}   {cantidad}
-    public function cambiarCantidad(Request $request, int $proId)
+    // PUT public/pagina-web/carrito/lineas/{linea}   {cantidad}   (linea = la de fn_carrito_ver)
+    public function cambiarCantidad(Request $request, int $linea)
     {
         $dueno = $this->dueno($request);
         if ($dueno === null) {
             return $this->errorCarrito('LINEA_NO_EXISTE');
         }
 
-        return $this->escribir('fn_carrito_cambiar_cantidad', $dueno, ['pro_id' => $proId, 'cantidad' => $request->input('cantidad')], 'Cantidad actualizada', 'No se pudo cambiar la cantidad');
+        return $this->escribir('fn_carrito_cambiar_cantidad', $dueno, ['cit_id' => $linea, 'cantidad' => $request->input('cantidad')], 'Cantidad actualizada', 'No se pudo cambiar la cantidad');
     }
 
-    // DELETE public/pagina-web/carrito/lineas/{proId}
-    public function quitar(Request $request, int $proId)
+    // DELETE public/pagina-web/carrito/lineas/{linea}
+    public function quitar(Request $request, int $linea)
     {
         $dueno = $this->dueno($request);
         if ($dueno === null) {
             return $this->respuesta($this->vacio(), 'Producto quitado del carrito');
         }
 
-        return $this->escribir('fn_carrito_quitar', $dueno, ['pro_id' => $proId], 'Producto quitado del carrito', 'No se pudo quitar el producto');
+        return $this->escribir('fn_carrito_quitar', $dueno, ['cit_id' => $linea], 'Producto quitado del carrito', 'No se pudo quitar el producto');
     }
 
     // DELETE public/pagina-web/carrito
@@ -184,7 +185,13 @@ class CarritoTiendaController extends Controller
     // Lo único que se acepta de una línea (los tipos los revisa la base)
     private function linea(Request $request): array
     {
-        return ['pro_id' => $request->input('pro_id'), 'cantidad' => $request->input('cantidad', 1)];
+        $linea = ['pro_id' => $request->input('pro_id'), 'cantidad' => $request->input('cantidad', 1)];
+        // La oferta elegida solo si vino (null = la nuestra); sin ella, la predeterminada
+        if ($request->exists('cli_id')) {
+            $linea['cli_id'] = $request->input('cli_id');
+        }
+
+        return $linea;
     }
 
     private function respuesta(array $carrito, string $mensaje, ?string $tokenNuevo = null)

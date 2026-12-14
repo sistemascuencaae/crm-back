@@ -66,12 +66,6 @@ class Kernel extends ConsoleKernel
             ->withoutOverlapping()
             ->appendOutputTo(storage_path('logs/tienda-seguimiento-pedidos.log'));
 
-        // Precios de la tienda: copia la vista oficial del ERP a ecommerce.precios_erp cada 10 minutos.
-        $schedule->command('tienda:refrescar-precios')
-            ->everyTenMinutes()
-            ->withoutOverlapping()
-            ->appendOutputTo(storage_path('logs/tienda-refrescar-precios.log'));
-
         // Comandos de tiempo
             // ->hourly()
             // ->everyFiveMinutes()
