@@ -205,12 +205,6 @@ class PedidoProveedorController extends Controller
         return $this->escribir('fn_pedido_envio_despachar', $request, $penId, $request->only(['tra_id', 'guia']), 'Pedido despachado', 'Error al despachar el pedido');
     }
 
-    // POST dropshipping/entregarPedido/{penId}   {cli_id?}   DESPACHADO / EN_REPARTO → ENTREGADO (correo al cliente)
-    public function entregar(Request $request, int $penId)
-    {
-        return $this->escribir('fn_pedido_envio_entregar', $request, $penId, [], 'Pedido entregado', 'Error al marcar el pedido como entregado');
-    }
-
     // -----------------------------------------------------------------
 
     // La acción con el proveedor de la sesión ("proveedor": la base solo deja tocar sus envíos) → {pen_id}

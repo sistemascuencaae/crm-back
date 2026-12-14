@@ -27,13 +27,11 @@ class ConfiguracionController extends Controller
         'DESTINO_INVALIDO' => 'El enlace de "Más información" no es válido: elíjalo de la lista (las direcciones web empiezan con https://).',
         'DESTINO_NO_EXISTE' => 'El enlace de "Más información" ya no existe o está en la papelera: elija otro.',
         'CONFIG_COOKIES_NO_DISPONIBLE' => 'Ese enlace no abre nada en la tienda hoy (por ejemplo, un documento inactivo): elija otro o actívelo primero.',
-        'CARPETA_NO_PRINCIPAL' => 'En "Más información" solo se pueden enlazar carpetas de primer nivel.',
-    ];
+        'CARPETA_NO_PRINCIPAL' => 'En "Más información" solo se pueden enlazar carpetas de primer nivel.',    ];
 
     private const MENSAJES_FORMULARIO = [
         'cfg_whatsapp_numero.max' => 'El número de WhatsApp es demasiado largo.',
-        'cfg_cookies_destino.array' => 'El enlace de "Más información" no es válido: elíjalo de la lista.',
-    ];
+        'cfg_cookies_destino.array' => 'El enlace de "Más información" no es válido: elíjalo de la lista.',    ];
 
     // Lo único que se acepta del formulario.
     private const CAMPOS_PAYLOAD = [
@@ -74,8 +72,7 @@ class ConfiguracionController extends Controller
         }
         $reglas = [
             'cfg_whatsapp_numero' => 'nullable|string|max:30',
-            'cfg_cookies_destino' => 'nullable|array',
-        ];
+            'cfg_cookies_destino' => 'nullable|array',        ];
         foreach (self::CAMPOS_TEXTO as $campo) {
             $reglas[$campo] = 'sometimes|nullable|string|max:1000';
         }

@@ -352,8 +352,10 @@ class ProductoProveedorController extends Controller
     {
         try {
             $registros = DB::select('SELECT * FROM inventarios.fn_producto_proveedores_listar(?, ?)', [auth('api')->id(), $id]);
+            // Si la tienda muestra todas sus ofertas (interruptor de la pestaña).
+            $todas = (bool) DB::selectOne('SELECT ecommerce.fn_tienda_ofertas_todas(?) AS todas', [$id])->todas;
 
-            return response()->json(RespuestaApi::returnResultado('success', 'Proveedores listados con éxito', ['registros' => $registros]));
+            return response()->json(RespuestaApi::returnResultado('success', 'Proveedores listados con éxito', ['registros' => $registros, 'ofertas_todas' => $todas]));
         } catch (QueryException $e) {
             if (strpos($e->errorInfo[2] ?? '', 'SOLO_USUARIOS_INTERNOS') !== false) {
                 return response()->json(RespuestaApi::returnResultado('error', 'El usuario no puede ver los proveedores del producto.', null));

@@ -13,7 +13,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 // Pedidos de la tienda desde el CRM (Ecommerce > Pedidos): solo los pagados. Cada pedido se divide en ENVÍOS, uno por
-// remitente (cada proveedor de dropshipping y Almacenes España). Aquí: listar (con el filtro por remitente), ver y, por envío: aceptar, despachar (transportista + guía) y entregar. Un pedido pagado
+// remitente (cada proveedor de dropshipping y Almacenes España). Aquí: listar (con el filtro por remitente), ver y, por envío: aceptar y despachar (transportista + guía); entregado lo marca solo el rastreo de la transportista. Un pedido pagado
 // no se rechaza ni cambia de remitente: cada remitente despacha el suyo sí o sí. Los proveedores trabajan los suyos en Dropshipping > Pedidos
 // (dropshipping/PedidoProveedorController). Las reglas viven en ecommerce.fn_pedido_* (database/sql/pedidos*.sql,
 // pedidos_envios.sql): validan el estado, guardan, auditan (módulo PEDIDOS) y anotan los correos al cliente y a los
@@ -170,13 +170,6 @@ class PedidoController extends Controller
     public function despacharEnvio(Request $request, int $penId)
     {
         return $this->escribirEnvio('fn_pedido_envio_despachar', $request, $penId, $request->only(['tra_id', 'guia']), 'Envío despachado', 'Error al despachar el envío');
-    }
-
-    // POST ecommerce/entregarEnvioPedido/{penId}   DESPACHADO / EN_REPARTO → ENTREGADO (correo "Tu paquete fue entregado").
-    // Con Servientrega lo hace solo el seguimiento automático; el botón queda por si acaso
-    public function entregarEnvio(Request $request, int $penId)
-    {
-        return $this->escribirEnvio('fn_pedido_envio_entregar', $request, $penId, [], 'Envío entregado', 'Error al marcar el envío como entregado');
     }
 
     // GET ecommerce/pedidoAuditoria?ped_id=&pagina=1&tamanio=10&busqueda=

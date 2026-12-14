@@ -336,13 +336,14 @@ class ProductoController extends Controller
     // Auditoría de UN producto: resumen (quién creó / última modificación) + eventos paginados de auditoria.logs_cambios.
     // Marca del producto desde la lista (checks "Web", "Regalo" y "Descuento" de la grilla).
     // Cambia solo esa marca (crm.fn_producto_web_marcar), sin la edición completa del producto.
-    // Body: { campo: pro_visible_web | pro_es_regalo | pro_permite_descuento | pro_oferta | pro_destacado, valor: true | false }
+    // Body: { campo: pro_visible_web | pro_es_regalo | pro_permite_descuento | pro_oferta | pro_destacado |
+    //         pro_ofertas_todas, valor: true | false }
     public function marcarProductoWeb(Request $request, int $id)
     {
         $validator = Validator::make($request->all(), [
             // pro_visible_web / pro_es_regalo: checks "Web" y "Regalo" de la lista; pro_oferta / pro_destacado: botones
-            // del editor de secciones.
-            'campo' => 'required|in:pro_visible_web,pro_es_regalo,pro_permite_descuento,pro_oferta,pro_destacado',
+            // del editor de secciones; pro_ofertas_todas: "Mostrar todas las ofertas" de la pestaña Proveedores.
+            'campo' => 'required|in:pro_visible_web,pro_es_regalo,pro_permite_descuento,pro_oferta,pro_destacado,pro_ofertas_todas',
             'valor' => 'required|boolean',
         ]);
 

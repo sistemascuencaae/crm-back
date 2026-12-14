@@ -19,7 +19,7 @@
     $conGuia = $g !== null && !empty($g['guia']);
     // En los correos de un paquete, solo sus productos (sin los totales del pedido)
     $items = $g !== null ? ($g['items'] ?? []) : $p['items'];
-    $lugar = implode(', ', array_filter([$e['parroquia'] ?? null, $e['ciudad'] ?? null, $e['provincia'] ?? null]));
+    $lugar = implode(', ', array_filter([$e['ciudad'] ?? null, $e['provincia'] ?? null]));
 @endphp
 <!DOCTYPE html>
 <html lang="es">
@@ -98,7 +98,7 @@
                     <tr>
                         <td align="center" style="padding:24px 24px 8px;">
                             <a href="{{ $object->enlace }}" target="_blank"
-                                style="display:inline-block; padding:14px 28px; background-color:#DF1122; border-radius:999px; color:#FFFFFF; font-size:15px; font-weight:bold; text-decoration:none;">Ver mi pedido</a>
+                                style="display:inline-block; padding:14px 28px; background-color:#DF1122; border-radius:999px; color:#FFFFFF; font-size:15px; font-weight:bold; text-decoration:none;">Ver pedido</a>
                         </td>
                     </tr>
 
@@ -139,7 +139,7 @@
                         <td style="padding:20px 24px 0;">
                             <h2 style="margin:0 0 8px; font-size:16px;">Dirección de entrega</h2>
                             <p style="margin:0; font-size:14px; line-height:1.5;">
-                                <strong>{{ $e['nombre'] }}</strong><br>
+                                <strong>{{ $e['destinatario'] ?? $e['nombre'] }}</strong><br>
                                 {{ $e['direccion'] }}<br>
                                 @if (!empty($e['referencia']))
                                     <span style="color:#6B7280;">{{ $e['referencia'] }}</span><br>
@@ -154,7 +154,7 @@
                     <tr>
                         <td style="padding:28px 24px 24px; font-size:12px; color:#6B7280; line-height:1.5; text-align:center;">
                             Este correo se envió automáticamente. Por favor, no lo respondas.<br>
-                            Puedes ver el estado de tu pedido en cualquier momento en <a href="{{ $object->enlace }}" style="color:#DF1122;">Mis pedidos</a>.
+                            Puedes ver el estado de tu pedido en cualquier momento en <a href="{{ $object->enlace }}" style="color:#DF1122;">{{ $object->sin_cuenta ? 'este enlace' : 'Mis pedidos' }}</a>.
                         </td>
                     </tr>
                 </table>

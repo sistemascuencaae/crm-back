@@ -359,16 +359,25 @@ Route::prefix('public/pagina-web/carrito')->middleware('throttle:120,1,carrito')
     Route::post('unir', [CarritoTiendaController::class, 'unir'])->middleware('cliente.sesion');
 });
 
-// PÁGINA WEB (tienda): checkout y pedidos del cliente (siempre con sesión). El pago es simulado mientras no hay pasarela
-// (solo con TIENDA_PAGO_SIMULADO=true en el .env; nunca en producción).
-Route::prefix('public/pagina-web/pedidos')->middleware(['cliente.sesion', 'throttle:60,1,pedidos'])->group(function () {
-    Route::get('checkout', [PedidosTiendaController::class, 'checkout']);
-    Route::get('ubicaciones', [PedidosTiendaController::class, 'ubicaciones']);
-    Route::get('/', [PedidosTiendaController::class, 'listar']);
-    Route::post('/', [PedidosTiendaController::class, 'crear'])->middleware('throttle:10,1,pedidos-crear');
-    Route::get('{id}', [PedidosTiendaController::class, 'ver'])->whereNumber('id');
-    Route::get('envios/{penId}/rastreo', [PedidosTiendaController::class, 'rastreo'])->whereNumber('penId')->middleware('throttle:20,1,pedidos-rastreo');
-    Route::post('{id}/pago-simulado', [PedidosTiendaController::class, 'pagoSimulado'])->whereNumber('id')->middleware('throttle:10,1,pedidos-pago');
+// PÁGINA WEB (tienda): checkout y pedidos. Comprar se puede con sesión (Bearer) o sin cuenta (el carrito de invitado,
+// cabecera X-Carrito); el pedido hecho sin cuenta se ve con su enlace privado (invitado/{acceso}). "Mis pedidos" exige
+// sesión. El pago es simulado mientras no hay pasarela (solo con TIENDA_PAGO_SIMULADO=true en el .env; nunca en producción).
+Route::prefix('public/pagina-web/pedidos')->middleware('throttle:60,1,pedidos')->group(function () {
+    Route::middleware('cliente.sesion:opcional')->group(function () {
+        Route::get('checkout', [PedidosTiendaController::class, 'checkout']);
+        Route::get('ubicaciones', [PedidosTiendaController::class, 'ubicaciones']);
+        Route::post('validar-personales', [PedidosTiendaController::class, 'validarPersonales'])->middleware('throttle:30,1,pedidos-validar');
+        Route::post('/', [PedidosTiendaController::class, 'crear'])->middleware('throttle:10,1,pedidos-crear');
+        Route::post('{id}/pago-simulado', [PedidosTiendaController::class, 'pagoSimulado'])->whereNumber('id')->middleware('throttle:10,1,pedidos-pago');
+    });
+    Route::middleware('cliente.sesion')->group(function () {
+        Route::get('/', [PedidosTiendaController::class, 'listar']);
+        Route::get('{id}', [PedidosTiendaController::class, 'ver'])->whereNumber('id');
+        Route::get('envios/{penId}/rastreo', [PedidosTiendaController::class, 'rastreo'])->whereNumber('penId')->middleware('throttle:20,1,pedidos-rastreo');
+    });
+    Route::get('invitado/{acceso}', [PedidosTiendaController::class, 'verInvitado'])->where('acceso', '[A-Za-z0-9]{48}')->middleware('throttle:30,1,pedidos-invitado');
+    Route::get('invitado/{acceso}/envios/{penId}/rastreo', [PedidosTiendaController::class, 'rastreoInvitado'])
+        ->where('acceso', '[A-Za-z0-9]{48}')->whereNumber('penId')->middleware('throttle:20,1,pedidos-rastreo');
 });
 Route::get('public/pagina-web/imagenes/{nombre}', [ArchivosTiendaController::class, 'verImagen'])
     ->where('nombre', '[A-Za-z0-9]+\.(jpg|jpeg|png|webp)');
@@ -2323,14 +2332,14 @@ Route::group(["prefix" => "inventarios", 'middleware' => ['jwt.auth', 'usuario.a
 
 // DROPSHIPPING: pantallas de los proveedores. El proveedor sale del usuario de la sesión (la base lo decide).
 Route::group(["prefix" => "dropshipping", 'middleware' => ['jwt.auth', 'usuario.activo', 'verificar.version']], function () {
-    // Dropshipping > Pedidos: los envíos de la tienda que le tocan al proveedor (aceptar, despachar, entregar)
+    // Dropshipping > Pedidos: los envíos de la tienda que le tocan al proveedor (aceptar, despachar). Entregado lo marca
+    // solo el rastreo de la transportista
     Route::get('/pedidosContexto', [PedidoProveedorController::class, 'contexto']);
     Route::get('/pedidosCatalogos', [PedidoProveedorController::class, 'catalogos']);
     Route::get('/pedidos', [PedidoProveedorController::class, 'listar']);
     Route::get('/pedido/{id}', [PedidoProveedorController::class, 'ver'])->whereNumber('id');
     Route::post('/aceptarPedido/{id}', [PedidoProveedorController::class, 'aceptar'])->whereNumber('id');
     Route::post('/despacharPedido/{id}', [PedidoProveedorController::class, 'despachar'])->whereNumber('id');
-    Route::post('/entregarPedido/{id}', [PedidoProveedorController::class, 'entregar'])->whereNumber('id');
     Route::post('/consultarSeguimiento/{id}', [PedidoProveedorController::class, 'consultarSeguimiento'])->whereNumber('id');
     Route::get('/pedidoAuditoria', [PedidoProveedorController::class, 'auditoria']);
 
@@ -2496,7 +2505,7 @@ Route::group(["prefix" => "ecommerce", 'middleware' => ['jwt.auth', 'usuario.act
     Route::get('/clienteWebAuditoria', [ClientesWebController::class, 'auditoria']);
 
     // Pedidos de la tienda: ver, rechazar el pedido completo y, por envío (uno por remitente): aceptar, despachar
-    // (transportista + guía), entregar y cambiar el remitente
+    // (transportista + guía) y cambiar el remitente. Entregado lo marca solo el rastreo de la transportista
     Route::get('/listPedidos', [PedidoController::class, 'listar']);
     Route::get('/catalogosPedidos', [PedidoController::class, 'catalogos']);
     Route::get('/getPedido/{id}', [PedidoController::class, 'buscar'])->whereNumber('id');
@@ -2507,7 +2516,6 @@ Route::group(["prefix" => "ecommerce", 'middleware' => ['jwt.auth', 'usuario.act
     Route::post('/consultarSeguimientoEnvio/{id}', [PedidoController::class, 'consultarSeguimientoEnvio'])->whereNumber('id');
     Route::post('/aceptarEnvioPedido/{id}', [PedidoController::class, 'aceptarEnvio'])->whereNumber('id');
     Route::post('/despacharEnvioPedido/{id}', [PedidoController::class, 'despacharEnvio'])->whereNumber('id');
-    Route::post('/entregarEnvioPedido/{id}', [PedidoController::class, 'entregarEnvio'])->whereNumber('id');
     Route::get('/pedidoAuditoria', [PedidoController::class, 'auditoria']);
 
     // Decoraciones de temporada del inicio de la tienda (nieve, confeti, corazones)
