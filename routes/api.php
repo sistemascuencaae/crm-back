@@ -426,7 +426,7 @@ Route::get('/crm/api-client/descargar/{token}', [ApiProxyController::class, 'des
 Route::group(['prefix' => 'crm', 'middleware' => ['jwt.auth', 'usuario.activo', 'verificar.version']], function () {
     // 12-dic: el Inicio por perfil (/ae/inicio): encabezado, franjas y bloques de indicadores en una sola llamada.
     Route::get('/inicio', [InicioController::class, 'inicio']);
-    // 13-dic: «Ver el Inicio de»: las personas activas (solo con el permiso «Ver el Inicio de otra persona» en Perfiles).
+    // 13-dic: las personas activas de un perfil a su cargo (?perfil=; solo con el permiso «Ver el Inicio de otros perfiles»).
     Route::get('/inicio/personas', [InicioController::class, 'personas']);
 
     // ? START POLITICAS
@@ -1835,6 +1835,11 @@ Route::group(['prefix' => 'profile', 'middleware' => ['jwt.auth', 'usuario.activ
     Route::get('buscarAccesosByProfileId/{id}', [ProfileController::class, 'buscarAccesosByProfileId']);
     Route::get('listarPerfiles', [ProfileController::class, 'listarPerfiles']); // listado paginado (profile-list)
     Route::get('tiposCasoPerfil/{id}', [ProfileController::class, 'tiposCasoPerfil']); // tipos de caso de Todos los casos
+    Route::get('perfilesACargo/{id}', [ProfileController::class, 'perfilesACargo']); // 13-dic: Perfiles › Inicio, perfiles a cargo
+    Route::get('jerarquia', [ProfileController::class, 'jerarquia']); // 13-dic: Configuración › Jerarquía de perfiles
+    Route::get('jerarquia/{id}', [ProfileController::class, 'jerarquiaDetalle']);
+    Route::get('jerarquia/{id}/personas', [ProfileController::class, 'jerarquiaPersonas']); // 13-dic: «Tiene a cargo», personas de un perfil
+    Route::post('jerarquia/{id}', [ProfileController::class, 'jerarquiaGuardar']);
     Route::get('perfilAuditoria', [ProfileController::class, 'perfilAuditoria']); // modal de auditoría del perfil
 });
 
