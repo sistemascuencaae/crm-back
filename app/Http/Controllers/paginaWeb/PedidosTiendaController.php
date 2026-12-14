@@ -28,6 +28,7 @@ class PedidosTiendaController extends Controller
 {
     private const METODO_SIMULADO = 'SIMULADO';
     private const CABECERA_INVITADO = 'X-Carrito';
+    private const CABECERA_COMPARTIDO = 'X-Carrito-Compartido';   // venta asistida: la clave del carrito compartido
 
     // Código que lanza la función PG -> mensaje para la tienda. %s: el número del código (largo máximo)
     private const MENSAJES_ERROR = [
@@ -51,6 +52,8 @@ class PedidosTiendaController extends Controller
         'ENVIO_NO_EXISTE'     => 'No encontramos ese paquete.',
         'PEDIDO_NO_POR_PAGAR' => 'Este pedido ya no se puede pagar.',
         'PAGO_NO_DISPONIBLE'  => 'El pago todavía no está disponible.',
+        'CARRITO_COMPARTIDO_NO_EXISTE' => 'Ese carrito compartido ya no existe.',
+        'TERMINOS_NO_ACEPTADOS' => 'Acepta los términos y condiciones y la política de datos para continuar.',
     ];
 
     // GET public/pagina-web/pedidos/checkout
@@ -112,7 +115,7 @@ class PedidosTiendaController extends Controller
     //   {entrega: {correo (sin cuenta), tipo_documento, identificacion, nombres, apellidos, telefono,
     //              factura, ruc, razon_social, actividad_economica,
     //              provincia_id, ciudad_id, calle_principal, numero, calle_secundaria, referencia, destinatario},
-    //    total_esperado}
+    //    total_esperado, acepta_terminos}
     // Crea el pedido POR_PAGAR desde el carrito → {ped_id, numero, total, acceso (sin cuenta; null con sesión)}
     public function crear(Request $request)
     {
@@ -128,6 +131,8 @@ class PedidosTiendaController extends Controller
                 'acceso'         => $acceso,
                 'entrega'        => $entrega,
                 'total_esperado' => $request->input('total_esperado'),
+                // La casilla de los términos y la política de datos (la base exige true)
+                'acepta_terminos' => $request->boolean('acepta_terminos'),
                 'auditoria'      => $this->auditoria($request, $entrega),
             ], JSON_UNESCAPED_UNICODE)])->id;
 
@@ -316,16 +321,20 @@ class PedidosTiendaController extends Controller
         return (int) $request->attributes->get('cliente_perfil')->clw_id;
     }
 
-    // De quién es el carrito: {clw_id} con sesión, {huella} del invitado con token, o null (invitado sin carrito)
+    // De quién es el carrito: {clw_id} con sesión, {huella} del invitado con token, o null (invitado sin carrito).
+    // Con la cabecera X-Carrito-Compartido va además {enlace}: se compra el carrito compartido (venta asistida).
     private function dueno(Request $request): ?array
     {
         $perfil = $request->attributes->get('cliente_perfil');
         if ($perfil) {
-            return ['clw_id' => (int) $perfil->clw_id];
+            $dueno = ['clw_id' => (int) $perfil->clw_id];
+        } else {
+            $token = trim((string) $request->header(self::CABECERA_INVITADO, ''));
+            $dueno = preg_match('/^[A-Za-z0-9]{64}$/', $token) ? ['huella' => hash('sha256', $token)] : null;
         }
-        $token = trim((string) $request->header(self::CABECERA_INVITADO, ''));
+        $enlace = trim((string) $request->header(self::CABECERA_COMPARTIDO, ''));
 
-        return preg_match('/^[A-Za-z0-9]{64}$/', $token) ? ['huella' => hash('sha256', $token)] : null;
+        return $dueno !== null && $enlace !== '' ? $dueno + ['enlace' => $enlace] : $dueno;
     }
 
     // Para una acción sobre un pedido: {clw_id} con sesión, {acceso} sin cuenta, o null

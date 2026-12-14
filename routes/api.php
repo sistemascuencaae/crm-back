@@ -355,6 +355,14 @@ Route::prefix('public/pagina-web/carrito')->middleware('throttle:120,1,carrito')
         Route::post('lineas', [CarritoTiendaController::class, 'agregar']);
         Route::put('lineas/{linea}', [CarritoTiendaController::class, 'cambiarCantidad'])->whereNumber('linea');
         Route::delete('lineas/{linea}', [CarritoTiendaController::class, 'quitar'])->whereNumber('linea');
+        // Venta asistida: código de vendedor, compartir (el mismo carrito con un enlace; cabecera X-Carrito-Compartido),
+        // abrir el enlace y nuevo carrito
+        Route::put('vendedor', [CarritoTiendaController::class, 'ponerVendedor'])->middleware('throttle:20,1,carrito-vendedor');
+        Route::delete('vendedor', [CarritoTiendaController::class, 'quitarVendedor']);
+        Route::post('compartir', [CarritoTiendaController::class, 'compartir']);
+        Route::post('compartido/{clave}', [CarritoTiendaController::class, 'abrirCompartido'])
+            ->where('clave', '[A-Za-z0-9]{48}')->middleware('throttle:30,1,carrito-compartido');
+        Route::post('nuevo', [CarritoTiendaController::class, 'nuevo']);
     });
     Route::post('unir', [CarritoTiendaController::class, 'unir'])->middleware('cliente.sesion');
 });

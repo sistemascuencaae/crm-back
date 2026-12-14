@@ -44,8 +44,9 @@ class PedidoController extends Controller
         ['id' => 'ENTREGADO', 'label' => 'Entregado'],
     ];
 
-    // GET ecommerce/listPedidos?busqueda=&estado=&cli_id=&pagina=1&tamanio=20   → {registros, total, pagina, tamanio}
+    // GET ecommerce/listPedidos?busqueda=&estado=&cli_id=&emp_id=&pagina=1&tamanio=20   → {registros, total, pagina, tamanio}
     // cli_id: vacío = todos; 0 = con envíos de Almacenes España; > 0 = con envíos de ese proveedor.
+    // emp_id: vacío = todos; si no, solo las ventas asistidas de ese vendedor.
     public function listar(Request $request)
     {
         try {
@@ -55,8 +56,10 @@ class PedidoController extends Controller
             $estado   = trim((string) $request->query('estado', ''));
             $cliId    = trim((string) $request->query('cli_id', ''));
             $cliId    = ctype_digit($cliId) ? (int) $cliId : null;
+            $empId    = trim((string) $request->query('emp_id', ''));
+            $empId    = ctype_digit($empId) ? (int) $empId : null;
 
-            $registros = DB::select('SELECT * FROM ecommerce.fn_pedido_listar_paginacion(?, ?, ?, ?, ?)', [$pagina, $tamanio, $busqueda, $estado, $cliId]);
+            $registros = DB::select('SELECT * FROM ecommerce.fn_pedido_listar_paginacion(?, ?, ?, ?, ?, ?)', [$pagina, $tamanio, $busqueda, $estado, $cliId, $empId]);
 
             return response()->json(RespuestaApi::returnResultado('success', 'Pedidos listados con éxito', [
                 'registros' => $registros,
@@ -69,8 +72,9 @@ class PedidoController extends Controller
         }
     }
 
-    // GET ecommerce/catalogosPedidos → {estados, transportistas, remitentes}
+    // GET ecommerce/catalogosPedidos → {estados, transportistas, remitentes, vendedores}
     // remitentes: el combo del filtro (0 = Almacenes España y los proveedores que tienen o tuvieron envíos)
+    // vendedores: el combo del filtro (los vendedores con pedidos pagados: venta asistida)
     public function catalogos()
     {
         try {
@@ -79,6 +83,7 @@ class PedidoController extends Controller
                 'transportistas' => DB::select('SELECT * FROM ecommerce.fn_transportistas_catalogo()'),
                 // Solo proveedores: sin elegir ninguno, la lista es la de Almacenes España (cli_id 0)
                 'remitentes'     => DB::select('SELECT id, label FROM ecommerce.fn_pedido_remitentes_filtro() WHERE id > 0'),
+                'vendedores'     => DB::select('SELECT id, label FROM ecommerce.fn_pedido_vendedores_filtro()'),
             ]));
         } catch (QueryException $e) {
             return $this->error($e, 'No se pudieron cargar los catálogos');

@@ -18,11 +18,15 @@ use Illuminate\Support\Str;
 //     deja el perfil en el request.
 //   - Sin sesión: el invitado manda su token en la cabecera X-Carrito. Si no tiene, al agregar el primer producto se le
 //     genera uno y va en la respuesta (carrito_token): la tienda lo guarda y lo manda siempre. A la base va solo su sha256.
+//   - Venta asistida (database/sql/venta_asistida.sql): con la cabecera X-Carrito-Compartido (la clave del enlace) se
+//     trabaja sobre el carrito compartido, el mismo para todos los que tienen el enlace. El dueño se sigue mandando.
+//     Además: código de vendedor, compartir y nuevo carrito.
 // Cada operación responde el carrito completo, listo para pintar. Sin auditoría (decisión del usuario).
 // Respuesta de siempre (RespuestaApi, HTTP 200); los errores llevan además 'codigo' y 'campo'.
 class CarritoTiendaController extends Controller
 {
     private const CABECERA_INVITADO = 'X-Carrito';
+    private const CABECERA_COMPARTIDO = 'X-Carrito-Compartido';
 
     // Código que lanza la función PG -> mensaje para la tienda. %s: el número del código (máximo o stock)
     private const MENSAJES_ERROR = [
@@ -35,6 +39,8 @@ class CarritoTiendaController extends Controller
         'CARRITO_SIN_DUENO'      => 'No encontramos tu carrito.',
         'CARRITO_INVALIDO'       => 'No encontramos tu carrito.',
         'CLIENTE_NO_EXISTE'      => 'Tu sesión venció. Vuelve a ingresar.',
+        'VENDEDOR_NO_EXISTE'     => 'Ese código de vendedor no existe o no está activo.',
+        'CARRITO_COMPARTIDO_NO_EXISTE' => 'Ese carrito compartido ya no existe.',
     ];
 
     // Aviso de una línea (lo decide la base) -> texto para la tienda
@@ -113,6 +119,59 @@ class CarritoTiendaController extends Controller
         return $this->escribir('fn_carrito_unir', $dueno, ['huella' => hash('sha256', $token)], 'Tu carrito', 'No se pudo unir el carrito');
     }
 
+    // POST public/pagina-web/carrito/compartido/{clave}   Abrir el enlace de un carrito compartido: responde ese carrito
+    // (un invitado sin token recibe uno). Desde ahí la tienda manda la clave en X-Carrito-Compartido.
+    public function abrirCompartido(Request $request, string $clave)
+    {
+        [$dueno, $token] = $this->duenoParaAgregar($request);
+
+        try {
+            return $this->respuesta($this->carrito(['enlace' => $clave] + $dueno), 'Carrito compartido', $token);
+        } catch (QueryException $e) {
+            return $this->respuestaError($e, 'No se pudo abrir el carrito compartido');
+        }
+    }
+
+    // PUT public/pagina-web/carrito/vendedor   {codigo}   Poner o cambiar el código de vendedor (emp_abreviacion)
+    public function ponerVendedor(Request $request)
+    {
+        [$dueno, $token] = $this->duenoParaAgregar($request);
+
+        return $this->escribir('fn_carrito_vendedor', $dueno, ['codigo' => (string) $request->input('codigo', '')], 'Código de vendedor guardado', 'No se pudo guardar el código', $token);
+    }
+
+    // DELETE public/pagina-web/carrito/vendedor
+    public function quitarVendedor(Request $request)
+    {
+        $dueno = $this->dueno($request);
+        if ($dueno === null) {
+            return $this->respuesta($this->vacio(), 'Código de vendedor quitado');
+        }
+
+        return $this->escribir('fn_carrito_vendedor', $dueno, ['codigo' => ''], 'Código de vendedor quitado', 'No se pudo quitar el código');
+    }
+
+    // POST public/pagina-web/carrito/compartir   La clave del enlace (en el carrito: enlace). Se genera la primera vez.
+    public function compartir(Request $request)
+    {
+        [$dueno, $token] = $this->duenoParaAgregar($request);
+
+        return $this->escribir('fn_carrito_compartir', $dueno, ['enlace_nuevo' => Str::random(48)], 'Carrito listo para compartir', 'No se pudo compartir el carrito', $token);
+    }
+
+    // POST public/pagina-web/carrito/nuevo   Carrito vacío y sin código. Sale del compartido: responde el carrito propio
+    // (la tienda deja de mandar X-Carrito-Compartido).
+    public function nuevo(Request $request)
+    {
+        $dueno = $this->dueno($request);
+        unset($dueno['enlace']);
+        if (empty($dueno)) {
+            return $this->respuesta($this->vacio(), 'Nuevo carrito');
+        }
+
+        return $this->escribir('fn_carrito_nuevo', $dueno, [], 'Nuevo carrito', 'No se pudo empezar un carrito nuevo');
+    }
+
     // -----------------------------------------------------------------
 
     // Llama a la escritura con {dueño + datos} y responde el carrito del dueño (y el token nuevo del invitado, si se generó)
@@ -147,19 +206,23 @@ class CarritoTiendaController extends Controller
 
     private function vacio(): array
     {
-        return ['lineas' => [], 'total' => 0, 'unidades' => 0, 'hay_avisos' => false, 'hay_cambios_precio' => false];
+        return ['lineas' => [], 'total' => 0, 'unidades' => 0, 'hay_avisos' => false, 'hay_cambios_precio' => false,
+                'vendedor' => null, 'enlace' => null, 'comprado' => false];
     }
 
-    // De quién es el carrito: {clw_id} con sesión, {huella} del invitado con token, o null (invitado sin token)
+    // De quién es el carrito: {clw_id} con sesión, {huella} del invitado con token, o null (invitado sin token).
+    // Con X-Carrito-Compartido va además {enlace} (la base valida la clave).
     private function dueno(Request $request): ?array
     {
         $perfil = $request->attributes->get('cliente_perfil');
         if ($perfil) {
-            return ['clw_id' => (int) $perfil->clw_id];
+            $dueno = ['clw_id' => (int) $perfil->clw_id];
+        } else {
+            $token = $this->tokenInvitado($request);
+            $dueno = $token === null ? null : ['huella' => hash('sha256', $token)];
         }
-        $token = $this->tokenInvitado($request);
 
-        return $token === null ? null : ['huella' => hash('sha256', $token)];
+        return $dueno === null ? null : $dueno + $this->enlace($request);
     }
 
     // Al agregar, un invitado sin token recibe uno nuevo: [dueño, token nuevo o null]
@@ -171,7 +234,15 @@ class CarritoTiendaController extends Controller
         }
         $token = Str::random(64);
 
-        return [['huella' => hash('sha256', $token)], $token];
+        return [['huella' => hash('sha256', $token)] + $this->enlace($request), $token];
+    }
+
+    // {enlace} si vino la cabecera del carrito compartido
+    private function enlace(Request $request): array
+    {
+        $enlace = trim((string) $request->header(self::CABECERA_COMPARTIDO, ''));
+
+        return $enlace === '' ? [] : ['enlace' => $enlace];
     }
 
     // El token del invitado (cabecera X-Carrito). Uno que no tenga la forma de los que genera este back no cuenta.
