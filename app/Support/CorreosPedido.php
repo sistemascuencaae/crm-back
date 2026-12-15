@@ -19,8 +19,9 @@ use Throwable;
  */
 class CorreosPedido
 {
-    // Pantalla del proveedor en el CRM (el botón del correo)
-    private const RUTA_CRM_PROVEEDOR = '/ae/dropshipping/DROPSHIPPING-PEDIDOS';
+    // Pantalla de pedidos del CRM (el botón del correo): la misma para el proveedor y el admin; al proveedor solo le
+    // salen los suyos
+    private const RUTA_CRM_PROVEEDOR = '/ae/ecommerce/PEDIDOS-TIENDA';
 
     // $pedId: los de ese pedido; null: todos los pendientes. Devuelve cuántos salieron.
     public static function enviarPendientes(?int $pedId = null): int

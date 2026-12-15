@@ -164,7 +164,7 @@ class ProductoProveedorController extends Controller
         }
     }
 
-    // Las ofertas del proveedor (la grilla), paginadas; gana = su costo es hoy el menor. GET ?cli_id=&tpr_id=&pagina=&tamanio=&busqueda=
+    // Las ofertas del proveedor (la grilla), paginadas. GET ?cli_id=&tpr_id=&pagina=&tamanio=&busqueda=
     // tpr_id = el tipo elegido en el árbol (con su rama); sin tpr_id, todos.
     public function productos(Request $request)
     {
@@ -346,7 +346,7 @@ class ProductoProveedorController extends Controller
         }
     }
 
-    // Inventarios > Productos, pestaña Proveedores: todas las ofertas de un producto (la que gana primero). Solo usuarios
+    // Inventarios > Productos, pestaña Proveedores: todas las ofertas de un producto (las aprobadas primero, por costo). Solo usuarios
     // internos (la base lo revisa: un proveedor no ve los costos de los demás). GET proveedoresProducto/{id} (id = pro_id)
     public function proveedoresProducto(int $id)
     {

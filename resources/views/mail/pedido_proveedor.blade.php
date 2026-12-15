@@ -90,7 +90,7 @@
                     <tr>
                         <td style="padding:28px 24px 24px; font-size:12px; color:#6B7280; line-height:1.5; text-align:center;">
                             Este correo se envió automáticamente. Por favor, no lo respondas.<br>
-                            Los datos de entrega del cliente están en el CRM, en Dropshipping &gt; Pedidos.
+                            Los datos de entrega del cliente están en el pedido, en el CRM.
                         </td>
                     </tr>
                 </table>

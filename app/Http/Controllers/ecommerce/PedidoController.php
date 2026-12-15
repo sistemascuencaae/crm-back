@@ -14,8 +14,8 @@ use Illuminate\Support\Str;
 
 // Pedidos de la tienda desde el CRM (Ecommerce > Pedidos): solo los pagados. Cada pedido se divide en ENVÍOS, uno por
 // remitente (cada proveedor de dropshipping y Almacenes España). Aquí: listar (con el filtro por remitente), ver y, por envío: aceptar y despachar (transportista + guía); entregado lo marca solo el rastreo de la transportista. Un pedido pagado
-// no se rechaza ni cambia de remitente: cada remitente despacha el suyo sí o sí. Los proveedores trabajan los suyos en Dropshipping > Pedidos
-// (dropshipping/PedidoProveedorController). Las reglas viven en ecommerce.fn_pedido_* (database/sql/pedidos*.sql,
+// no se rechaza ni cambia de remitente: cada remitente despacha el suyo sí o sí. Los proveedores trabajan los suyos aquí
+// mismo (ver abajo). Las reglas viven en ecommerce.fn_pedido_* (database/sql/pedidos*.sql,
 // pedidos_envios.sql): validan el estado, guardan, auditan (módulo PEDIDOS) y anotan los correos al cliente y a los
 // proveedores, que se envían después de cada acción (App\Support\CorreosPedido). Cada escritura manda
 // {datos, auditoria} (estándar de Clientes).
@@ -37,20 +37,19 @@ class PedidoController extends Controller
         'USUARIO_SIN_PROVEEDOR'   => 'El usuario no está ligado a ningún proveedor. Se asigna en Configuración > Usuarios.',
     ];
 
-    // Filtro de la lista: los estados de un pedido pagado (sin POR_PAGAR ni ANULADO: el CRM solo ve los pagados y un
-    // pedido pagado no se anula)
+    // Filtro de la lista: el estado del ENVÍO del remitente que se ve (uno por remitente en cada pedido;
+    // database/sql/pedidos_estado_por_remitente.sql). El estado del pedido completo lo ve el cliente.
     private const ESTADOS = [
-        ['id' => 'PAGADO', 'label' => 'Recibido'],
-        ['id' => 'CONFIRMADO', 'label' => 'Confirmado'],
-        ['id' => 'ENVIO_PARCIAL', 'label' => 'Enviado parcialmente'],
+        ['id' => 'NUEVO', 'label' => 'Nuevo'],
+        ['id' => 'ACEPTADO', 'label' => 'Aceptado'],
         ['id' => 'DESPACHADO', 'label' => 'Despachado'],
         ['id' => 'EN_REPARTO', 'label' => 'En reparto'],
         ['id' => 'ENTREGADO', 'label' => 'Entregado'],
     ];
 
-    // GET ecommerce/listPedidos?busqueda=&estado=&cli_id=&emp_id=&pagina=1&tamanio=20   → {registros, total, pagina, tamanio}
+    // GET ecommerce/listPedidos?busqueda=&estado=&cli_id=&pagina=1&tamanio=20   → {registros, total, pagina, tamanio}
     // cli_id: vacío = todos; 0 = con envíos de Almacenes España; > 0 = con envíos de ese proveedor.
-    // emp_id: vacío = todos; si no, solo las ventas asistidas de ese vendedor.
+    // El vendedor (venta asistida) se busca por su código en la búsqueda (sin combo: serían demasiados).
     public function listar(Request $request)
     {
         try {
@@ -60,12 +59,10 @@ class PedidoController extends Controller
             $estado   = trim((string) $request->query('estado', ''));
             $cliId    = trim((string) $request->query('cli_id', ''));
             $cliId    = ctype_digit($cliId) ? (int) $cliId : null;
-            $empId    = trim((string) $request->query('emp_id', ''));
-            $empId    = ctype_digit($empId) ? (int) $empId : null;
             // Usuario de un proveedor: siempre sus envíos, llegue el cli_id que llegue
             $cliId    = $this->proveedorSesion() ?? $cliId;
 
-            $registros = DB::select('SELECT * FROM ecommerce.fn_pedido_listar_paginacion(?, ?, ?, ?, ?, ?)', [$pagina, $tamanio, $busqueda, $estado, $cliId, $empId]);
+            $registros = DB::select('SELECT * FROM ecommerce.fn_pedido_listar_paginacion(?, ?, ?, ?, ?)', [$pagina, $tamanio, $busqueda, $estado, $cliId]);
 
             return response()->json(RespuestaApi::returnResultado('success', 'Pedidos listados con éxito', [
                 'registros' => $registros,
@@ -78,11 +75,10 @@ class PedidoController extends Controller
         }
     }
 
-    // GET ecommerce/catalogosPedidos → {estados, transportistas, remitentes, vendedores}
+    // GET ecommerce/catalogosPedidos → {estados, transportistas, proveedor, remitentes}
     // remitentes: el combo del filtro (0 = Almacenes España y los proveedores que tienen o tuvieron envíos)
-    // vendedores: el combo del filtro (los vendedores con pedidos pagados: venta asistida)
-    // proveedor: {id, label} si el usuario es de un proveedor (la lista queda fija en sus envíos, sin los filtros de
-    // remitente ni vendedor); null = usuario interno
+    // proveedor: {id, label} si el usuario es de un proveedor (la lista queda fija en sus envíos, sin el filtro de
+    // remitente); null = usuario interno
     public function catalogos()
     {
         try {
@@ -98,7 +94,6 @@ class PedidoController extends Controller
                 'proveedor'      => $proveedor,
                 // Solo proveedores: sin elegir ninguno, la lista es la de Almacenes España (cli_id 0)
                 'remitentes'     => $proveedor ? [$proveedor] : DB::select('SELECT id, label FROM ecommerce.fn_pedido_remitentes_filtro() WHERE id > 0'),
-                'vendedores'     => $proveedor ? [] : DB::select('SELECT id, label FROM ecommerce.fn_pedido_vendedores_filtro()'),
             ]));
         } catch (QueryException $e) {
             return $this->error($e, 'No se pudieron cargar los catálogos');

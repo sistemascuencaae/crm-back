@@ -7,7 +7,7 @@ use Illuminate\Mail\Mailable;
 use Illuminate\Queue\SerializesModels;
 
 // Correo del pedido a los usuarios de un proveedor (dropshipping; App\Support\CorreosPedido): tiene un pedido nuevo. Una sola vista (mail.pedido_proveedor). No lleva la dirección del
-// cliente: la ve en el CRM (Dropshipping > Pedidos), que pide usuario y contraseña.
+// cliente: la ve en el CRM (Pedidos de la tienda), que pide usuario y contraseña.
 class SendMailPedidoProveedor extends Mailable
 {
     use Queueable, SerializesModels;

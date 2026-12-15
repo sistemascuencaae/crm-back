@@ -205,7 +205,6 @@ use App\Http\Controllers\inventarios\TipoProductoController;
 use App\Http\Controllers\inventarios\MarcaController;
 use App\Http\Controllers\inventarios\ProveedorController;
 use App\Http\Controllers\dropshipping\ProductoProveedorController;
-use App\Http\Controllers\dropshipping\PedidoProveedorController;
 use App\Http\Controllers\inventarios\ProveedorProductoController;
 use App\Http\Controllers\ecommerce\HeaderController;
 use App\Http\Controllers\ecommerce\FooterController;
@@ -2340,17 +2339,6 @@ Route::group(["prefix" => "inventarios", 'middleware' => ['jwt.auth', 'usuario.a
 
 // DROPSHIPPING: pantallas de los proveedores. El proveedor sale del usuario de la sesión (la base lo decide).
 Route::group(["prefix" => "dropshipping", 'middleware' => ['jwt.auth', 'usuario.activo', 'verificar.version']], function () {
-    // Dropshipping > Pedidos: los envíos de la tienda que le tocan al proveedor (aceptar, despachar). Entregado lo marca
-    // solo el rastreo de la transportista
-    Route::get('/pedidosContexto', [PedidoProveedorController::class, 'contexto']);
-    Route::get('/pedidosCatalogos', [PedidoProveedorController::class, 'catalogos']);
-    Route::get('/pedidos', [PedidoProveedorController::class, 'listar']);
-    Route::get('/pedido/{id}', [PedidoProveedorController::class, 'ver'])->whereNumber('id');
-    Route::post('/aceptarPedido/{id}', [PedidoProveedorController::class, 'aceptar'])->whereNumber('id');
-    Route::post('/despacharPedido/{id}', [PedidoProveedorController::class, 'despachar'])->whereNumber('id');
-    Route::post('/consultarSeguimiento/{id}', [PedidoProveedorController::class, 'consultarSeguimiento'])->whereNumber('id');
-    Route::get('/pedidoAuditoria', [PedidoProveedorController::class, 'auditoria']);
-
     Route::get('/contexto', [ProductoProveedorController::class, 'contexto']);
     Route::get('/proveedores', [ProductoProveedorController::class, 'proveedores']);
     Route::get('/arbolTipos', [ProductoProveedorController::class, 'arbolTipos']);
@@ -2587,6 +2575,7 @@ Route::group(["prefix" => "ecommerce", 'middleware' => ['jwt.auth', 'usuario.act
     // Configuración de la tienda (una sola fila): número de WhatsApp y enlace del aviso de cookies
     Route::get('/configuracionTienda', [ConfiguracionController::class, 'ver']);
     Route::post('/editarConfiguracionTienda', [ConfiguracionController::class, 'editar']);
+    Route::post('/validarWhatsappConfiguracionTienda', [ConfiguracionController::class, 'validarWhatsapp']);
     Route::get('/configuracionTiendaAuditoria', [ConfiguracionController::class, 'auditoria']);
 
     // Detalle del producto: diseños de la columna derecha (uno predeterminado y los demás por vigencia), sus 6 bloques

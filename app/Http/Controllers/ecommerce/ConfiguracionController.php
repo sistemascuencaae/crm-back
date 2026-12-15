@@ -101,6 +101,28 @@ class ConfiguracionController extends Controller
         }
     }
 
+    // POST ecommerce/validarWhatsappConfiguracionTienda {numero}   Sin guardar: el número como lo guardaría la base
+    // (ecommerce.fn_configuracion_whatsapp_normalizar) → {numero} (null = vacío); si no sirve, el mensaje del error.
+    // Lo usan el aviso debajo del campo y "Probar".
+    public function validarWhatsapp(Request $request)
+    {
+        $numero = $request->input('numero');
+        if (!is_null($numero) && !is_string($numero) && !is_int($numero)) {
+            return response()->json(RespuestaApi::returnResultado('error', self::MENSAJES_ERROR['CONFIG_WHATSAPP_INVALIDO'], null));
+        }
+        if (mb_strlen((string) $numero) > 30) {
+            return response()->json(RespuestaApi::returnResultado('error', self::MENSAJES_FORMULARIO['cfg_whatsapp_numero.max'], null));
+        }
+
+        try {
+            $fila = DB::selectOne('SELECT ecommerce.fn_configuracion_whatsapp_normalizar(?) AS n', [(string) $numero]);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Número válido', ['numero' => $fila->n]));
+        } catch (QueryException $e) {
+            return $this->errorTraducido($e, 'No se pudo revisar el número');
+        }
+    }
+
     // Auditoría: {resumen, eventos, total, pagina, tamanio}. GET ?pagina=&tamanio=&busqueda=
     public function auditoria(Request $request)
     {

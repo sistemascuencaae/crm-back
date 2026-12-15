@@ -170,7 +170,7 @@ class ProductosTiendaController extends Controller
     // GET public/productos/sugerencias?busqueda=
     // Sugerencias del buscador del header mientras se escribe (ecommerce.fn_producto_tienda_sugerencias):
     //   {busqueda, total, categorias: [{tpr_id, nombre}] (el camino de la que tiene más productos),
-    //    marcas: [{mar_id, nombre}], productos: [tarjetas]}
+    //    marcas: [{mar_id, nombre}], productos: [tarjetas]}. Con "todas las ofertas", una tarjeta por oferta (con cli_id), como /shop
     public function sugerencias(Request $request)
     {
         $validator = Validator::make($request->query(), [
@@ -192,7 +192,7 @@ class ProductosTiendaController extends Controller
                     'total'     => $resultado['total'] = (int) $f->cantidad,
                     'categoria' => $resultado['categorias'][] = ['tpr_id' => (int) $f->id, 'nombre' => $f->nombre],
                     'marca'     => $resultado['marcas'][] = ['mar_id' => (int) $f->id, 'nombre' => $f->nombre],
-                    'producto'  => $resultado['productos'][] = $this->tarjeta((object) (['pro_id' => $f->id, 'pro_nombre' => $f->nombre] + (array) $f)),
+                    'producto'  => $resultado['productos'][] = $this->tarjeta((object) (['pro_id' => $f->id, 'pro_nombre' => $f->nombre] + (array) $f), true),
                     default     => null,
                 };
             }
