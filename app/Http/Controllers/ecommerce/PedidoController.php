@@ -19,6 +19,8 @@ use Illuminate\Support\Str;
 // pedidos_envios.sql): validan el estado, guardan, auditan (módulo PEDIDOS) y anotan los correos al cliente y a los
 // proveedores, que se envían después de cada acción (App\Support\CorreosPedido). Cada escritura manda
 // {datos, auditoria} (estándar de Clientes).
+// También lo usa el perfil DROPSHIPPING (15-dic-2026): con un usuario ligado a un proveedor la base deja ver y atender solo sus
+// envíos (fn_pedido_proveedor_sesion, fn_pedido_foto_sesion; database/sql/pedidos_tienda_proveedor.sql).
 class PedidoController extends Controller
 {
     // Código que lanza la función PG -> mensaje para el usuario. %s: el número del código (largo máximo)
@@ -31,6 +33,8 @@ class PedidoController extends Controller
         'CAMPO_MUY_LARGO'         => 'Máximo %s caracteres.',
         'TRANSPORTISTA_NO_EXISTE' => 'Elija una transportista activa.',
         'GUIA_INVALIDA'           => 'Solo letras, números y guion (4 a 40).',
+        'REQUIERE_USUARIO'        => 'No se identificó al usuario.',
+        'USUARIO_SIN_PROVEEDOR'   => 'El usuario no está ligado a ningún proveedor. Se asigna en Configuración > Usuarios.',
     ];
 
     // Filtro de la lista: los estados de un pedido pagado (sin POR_PAGAR ni ANULADO: el CRM solo ve los pagados y un
@@ -58,6 +62,8 @@ class PedidoController extends Controller
             $cliId    = ctype_digit($cliId) ? (int) $cliId : null;
             $empId    = trim((string) $request->query('emp_id', ''));
             $empId    = ctype_digit($empId) ? (int) $empId : null;
+            // Usuario de un proveedor: siempre sus envíos, llegue el cli_id que llegue
+            $cliId    = $this->proveedorSesion() ?? $cliId;
 
             $registros = DB::select('SELECT * FROM ecommerce.fn_pedido_listar_paginacion(?, ?, ?, ?, ?, ?)', [$pagina, $tamanio, $busqueda, $estado, $cliId, $empId]);
 
@@ -75,15 +81,24 @@ class PedidoController extends Controller
     // GET ecommerce/catalogosPedidos → {estados, transportistas, remitentes, vendedores}
     // remitentes: el combo del filtro (0 = Almacenes España y los proveedores que tienen o tuvieron envíos)
     // vendedores: el combo del filtro (los vendedores con pedidos pagados: venta asistida)
+    // proveedor: {id, label} si el usuario es de un proveedor (la lista queda fija en sus envíos, sin los filtros de
+    // remitente ni vendedor); null = usuario interno
     public function catalogos()
     {
         try {
+            $cliId = $this->proveedorSesion();
+            $proveedor = $cliId === null ? null : [
+                'id'    => $cliId,
+                'label' => DB::selectOne('SELECT ecommerce.fn_pedido_remitente_nombre(?) AS n', [$cliId])->n,
+            ];
+
             return response()->json(RespuestaApi::returnResultado('success', 'Catálogos', [
                 'estados'        => self::ESTADOS,
                 'transportistas' => DB::select('SELECT * FROM ecommerce.fn_transportistas_catalogo()'),
+                'proveedor'      => $proveedor,
                 // Solo proveedores: sin elegir ninguno, la lista es la de Almacenes España (cli_id 0)
-                'remitentes'     => DB::select('SELECT id, label FROM ecommerce.fn_pedido_remitentes_filtro() WHERE id > 0'),
-                'vendedores'     => DB::select('SELECT id, label FROM ecommerce.fn_pedido_vendedores_filtro()'),
+                'remitentes'     => $proveedor ? [$proveedor] : DB::select('SELECT id, label FROM ecommerce.fn_pedido_remitentes_filtro() WHERE id > 0'),
+                'vendedores'     => $proveedor ? [] : DB::select('SELECT id, label FROM ecommerce.fn_pedido_vendedores_filtro()'),
             ]));
         } catch (QueryException $e) {
             return $this->error($e, 'No se pudieron cargar los catálogos');
@@ -92,13 +107,14 @@ class PedidoController extends Controller
 
     // GET ecommerce/enviosEnCaminoPedidos   Los envíos despachados o en reparto que se pueden consultar a la transportista
     // (botón "Actualizar seguimiento": el front los consulta uno por uno) → [{pen_id, numero, envio, guia, ...}]
+    // Usuario de un proveedor: solo los suyos (lo decide la base)
     public function enviosEnCamino()
     {
         try {
             $envios = array_map(fn ($e) => [
                 'pen_id' => $e->pen_id, 'numero' => $e->numero, 'envio' => $e->envio, 'estado' => $e->estado,
                 'transportista' => $e->transportista, 'guia' => $e->guia,
-            ], DB::select('SELECT * FROM ecommerce.fn_pedido_rastreo_en_camino()'));
+            ], DB::select('SELECT * FROM ecommerce.fn_pedido_rastreo_en_camino_sesion(?)', [auth('api')->id()]));
 
             return response()->json(RespuestaApi::returnResultado('success', 'Envíos en camino', $envios));
         } catch (QueryException $e) {
@@ -112,7 +128,8 @@ class PedidoController extends Controller
     public function consultarSeguimientoEnvio(int $penId)
     {
         try {
-            $e = DB::selectOne('SELECT * FROM ecommerce.fn_pedido_rastreo_en_camino(?)', [$penId]);
+            // Usuario de un proveedor: solo un envío suyo
+            $e = DB::selectOne('SELECT * FROM ecommerce.fn_pedido_rastreo_en_camino_sesion(?) WHERE pen_id = ?', [auth('api')->id(), $penId]);
             if ($e === null) {
                 return response()->json(RespuestaApi::returnResultado('error', 'El envío ya no está en camino.', null));
             }
@@ -140,16 +157,19 @@ class PedidoController extends Controller
         }
     }
 
-    // GET ecommerce/getPedido/{id}   El pedido con sus envíos (sin filas → code 404 en el cuerpo)
+    // GET ecommerce/getPedido/{id}   El pedido con sus envíos (sin filas → code 404 en el cuerpo). Usuario de un
+    // proveedor: solo su envío, sin los productos ni los totales de todo el pedido (lo decide la base)
     public function buscar(int $pedId)
     {
         try {
-            $fila = DB::selectOne('SELECT ecommerce.fn_pedido_foto(?) AS p', [$pedId]);
+            $fila = DB::selectOne('SELECT ecommerce.fn_pedido_foto_sesion(?, ?) AS p', [$pedId, auth('api')->id()]);
             if ($fila === null || $fila->p === null) {
                 return response()->json(['code' => 404] + RespuestaApi::returnResultado('error', 'El pedido no existe.', null));
             }
             $pedido = json_decode($fila->p, true);
-            $pedido['linea_tiempo'] = json_decode(DB::selectOne('SELECT ecommerce.fn_pedido_linea_tiempo(?) AS l', [$pedId])->l, true);
+            if ($this->proveedorSesion() === null) {
+                $pedido['linea_tiempo'] = json_decode(DB::selectOne('SELECT ecommerce.fn_pedido_linea_tiempo(?) AS l', [$pedId])->l, true);
+            }
             // Seguimiento de cada envío con su historia completa (rechazos y cambios de remitente incluidos) y la última
             // lectura de la página de la transportista (pestaña Seguimiento)
             foreach ($pedido['envios'] ?? [] as $k => $envio) {
@@ -190,6 +210,11 @@ class PedidoController extends Controller
             if ($pedId <= 0) {
                 return response()->json(RespuestaApi::returnResultado('error', 'Pedido no válido', null));
             }
+            // Usuario de un proveedor: solo de un pedido con un envío suyo
+            if ($this->proveedorSesion() !== null
+                && DB::selectOne('SELECT ecommerce.fn_pedido_foto_sesion(?, ?) AS p', [$pedId, auth('api')->id()])->p === null) {
+                return response()->json(RespuestaApi::returnResultado('error', 'El pedido no existe.', null));
+            }
 
             $resumen = DB::selectOne('SELECT * FROM ecommerce.fn_pedido_auditoria_resumen(?)', [$pedId]);
             $eventos = DB::select('SELECT * FROM ecommerce.fn_pedido_auditoria_listar_paginacion(?, ?, ?, ?)', [$pedId, $pagina, $tamanio, $busqueda]);
@@ -223,12 +248,33 @@ class PedidoController extends Controller
         }
     }
 
+    // Usuario de un proveedor: va "proveedor" y la base solo le deja tocar sus envíos (fn_pedido_envio_bloquear)
     private function ejecutar(string $funcion, array $datos, Request $request)
     {
+        if ($this->proveedorSesion() !== null) {
+            $datos['proveedor'] = ['user_id' => auth('api')->id(), 'cli_id' => null];
+        }
+
         return DB::selectOne("SELECT ecommerce.{$funcion}(?::jsonb) AS id", [json_encode(
             $datos + ['auditoria' => $this->contextoAuditoriaForense($request)],
             JSON_UNESCAPED_UNICODE
         )])->id;
+    }
+
+    // El proveedor del usuario de la sesión (perfil DROPSHIPPING ligado a un proveedor); null = usuario interno, ve todo.
+    // Lo decide la base (ecommerce.fn_pedido_proveedor_sesion, database/sql/pedidos_tienda_proveedor.sql).
+    private ?int $proveedorSesion = null;
+    private bool $proveedorSesionLeido = false;
+
+    private function proveedorSesion(): ?int
+    {
+        if (!$this->proveedorSesionLeido) {
+            $cliId = DB::selectOne('SELECT ecommerce.fn_pedido_proveedor_sesion(?) AS c', [auth('api')->id()])->c;
+            $this->proveedorSesion = $cliId === null ? null : (int) $cliId;
+            $this->proveedorSesionLeido = true;
+        }
+
+        return $this->proveedorSesion;
     }
 
     // Contexto de auditoría (estándar de Clientes): el usuario del CRM que hace el cambio.
