@@ -22,6 +22,8 @@ class ComportamientoClienteParametro extends Model
         'dias_atraso_oro',
         'dias_atraso_plata',
         'dias_atraso_bronce',
+        // 16-dic-2026: días de atraso estándar (si no llega, crear pone 0 y modificar deja el guardado).
+        'dias_atraso_estandar',
         'porcentaje_oro',
         'porcentaje_plata',
         'porcentaje_bronce',

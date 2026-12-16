@@ -176,6 +176,7 @@ use App\Http\Controllers\ventas\cotizador\CotizadorParametrosController;
 use App\Http\Controllers\ventas\cotizador\ComportamientoClienteParametrosController;
 use App\Http\Controllers\ventas\cotizador\PerfilClienteParametrosController;
 use App\Http\Controllers\ventas\cotizador\ActividadClienteParametrosController;
+use App\Http\Controllers\ventas\cotizador\PoliticaPagosRecsController;
 use App\Http\Controllers\ventas\cotizador\PerformanceCreditoController;
 // 11-nov-2026 (líneas): el catálogo de líneas (panel izquierdo de Performance crédito).
 use App\Http\Controllers\ventas\cotizador\LineaController;
@@ -2237,6 +2238,11 @@ Route::group(["prefix" => "ventas", 'middleware' => ['jwt.auth', 'usuario.activo
     Route::get('/actividadClienteParametroAuditoria', [ActividadClienteParametrosController::class, 'actividadClienteParametroAuditoria']);
     // 11-nov-2026 (activo): la auditoría de TODA la pestaña Formal / Informal (el botón Auditoría de la cabecera).
     Route::get('/actividadClienteParametrosAuditoria', [ActividadClienteParametrosController::class, 'actividadClienteParametrosAuditoria']);
+
+    // 16-dic-2026: pestaña 5 «Política pagos» (solo pol_pagos_recs de las políticas activas de clientes).
+    Route::get('/listPoliticaPagosRecs', [PoliticaPagosRecsController::class, 'listPoliticaPagosRecs']);
+    Route::post('/guardarPoliticaPagosRecs', [PoliticaPagosRecsController::class, 'guardarPoliticaPagosRecs']);
+    Route::get('/politicaPagosRecsAuditoria', [PoliticaPagosRecsController::class, 'politicaPagosRecsAuditoria']);
 
     Route::get('/listPerformanceCredito', [PerformanceCreditoController::class, 'listPerformanceCredito']);
     Route::get('/listCombosPerformanceCredito', [PerformanceCreditoController::class, 'listCombosPerformanceCredito']);
