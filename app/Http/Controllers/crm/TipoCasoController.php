@@ -161,8 +161,7 @@ class TipoCasoController extends Controller
     public function listByIdTipoCasoActivo($tc_id)
     {
         try {
-            // $resultado = TipoCaso::where('id', $tc_id)->with('cTipoTarea.dTipoTarea')->where('estado', true)->first();
-            $resultado = TipoCaso::where('id', $tc_id)->where('estado', true)->first();
+            $resultado = TipoCaso::where('id', $tc_id)->first();
 
             return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $resultado));
         } catch (Exception $e) {
