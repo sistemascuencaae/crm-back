@@ -31,6 +31,8 @@ class Precalifica extends Model
         'riesgo',
         // 24-nov: SI APLICA / NO APLICA de la línea (aplica_credito de la función)
         'aplica_credito',
+        // 18-dic: APROBADO, RECHAZADO o SIN EVALUACION (GaranCheck no respondió); sus motivos, en PrecalificaMotivoRechazo
+        'resultado',
         'es_vigente',
     ];
 }
