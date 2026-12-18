@@ -80,17 +80,20 @@ trait ArchivosProveedorTrait
         return str_replace('src="/api/public/pagina-web/imagenes/productos/', 'src="' . url('api/public/pagina-web/imagenes/productos') . '/', (string) $html);
     }
 
-    // Borra las imágenes de la carpeta de su descripción que ya no usa: con $contenidos (sus dos versiones), las que no
-    // están en ellos y tienen más de un día (las nuevas pueden ser de quien todavía escribe); con null, todas.
-    private function borrarImagenesDescripcion(int $proId, int $pprId, ?string $contenidos): void
+    // Borra las imágenes de la carpeta de su descripción que ya no usa. Con $contenidos (sus versiones que quedan; '' =
+    // ninguna): las que no están en ellos y, o estaban en $quitado (la descripción que se acaba de ir: se borran ya), o
+    // tienen más de un día (las nuevas pueden ser de quien todavía escribe). Con null (la oferta se eliminó): todas.
+    private function borrarImagenesDescripcion(int $proId, int $pprId, ?string $contenidos, ?string $quitado = null): void
     {
         $limite = time() - self::HORAS_IMAGEN_SUELTA_PROVEEDOR * 3600;
         foreach (ArchivosPaginaWeb::discosDeLectura() as $disco) {
             try {
                 $almacen = Storage::disk($disco);
                 foreach ($almacen->files($this->carpetaDescripcion($proId, $pprId)) as $archivo) {
+                    $marca = '/' . basename($archivo);
                     if ($contenidos === null
-                        || (!str_contains($contenidos, '/' . basename($archivo)) && $almacen->lastModified($archivo) < $limite)) {
+                        || (!str_contains($contenidos, $marca)
+                            && (($quitado !== null && str_contains($quitado, $marca)) || $almacen->lastModified($archivo) < $limite))) {
                         $almacen->delete($archivo);
                     }
                 }
@@ -117,7 +120,8 @@ trait ArchivosProveedorTrait
         $this->borrarArchivos360($proId, $r['imagenes_360'] ?? []);
         if (($r['tipo'] ?? '') === 'DESCRIPCION') {
             $contenidos = (string) ($r['contenidos'] ?? '');
-            $this->borrarImagenesDescripcion($proId, (int) $r['ppr_id'], trim($contenidos) === '' ? null : $contenidos);
+            // '' (no queda ninguna versión) no es null: lo recién subido para un borrador nuevo se respeta.
+            $this->borrarImagenesDescripcion($proId, (int) $r['ppr_id'], $contenidos, isset($r['quitado']) ? (string) $r['quitado'] : null);
         }
     }
 

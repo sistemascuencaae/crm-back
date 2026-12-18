@@ -124,7 +124,9 @@ class PedidosTiendaController extends Controller
             return $this->errorCodigo('CARRITO_VACIO');
         }
         $entrega = is_array($request->input('entrega')) ? $request->input('entrega') : null;
-        $acceso  = isset($dueno['huella']) ? Str::random(48) : null;
+        // La clave del enlace del pedido (/pedido/<clave>): todos los pedidos la tienen; al front solo va sin cuenta (con
+        // sesión el pedido se sigue en "Mis pedidos"; la clave llega en el correo)
+        $acceso  = Str::random(48);
 
         try {
             $id = DB::selectOne('SELECT ecommerce.fn_pedido_crear(?::jsonb) AS id', [json_encode($dueno + [
@@ -139,7 +141,8 @@ class PedidosTiendaController extends Controller
             $pedido = DB::selectOne('SELECT ped_numero AS numero, ped_total AS total FROM ecommerce.pedidos WHERE ped_id = ?', [$id]);
 
             return response()->json(RespuestaApi::returnResultado('success', 'Pedido creado', [
-                'ped_id' => (int) $id, 'numero' => $pedido->numero, 'total' => (float) $pedido->total, 'acceso' => $acceso,
+                'ped_id' => (int) $id, 'numero' => $pedido->numero, 'total' => (float) $pedido->total,
+                'acceso' => isset($dueno['huella']) ? $acceso : null,
             ]));
         } catch (QueryException $e) {
             return $this->error($e, 'No se pudo crear el pedido');

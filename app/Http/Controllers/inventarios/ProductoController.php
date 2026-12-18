@@ -310,18 +310,28 @@ class ProductoController extends Controller
 
         // Con ofertas aprobadas de proveedores (dropshipping) el costo de negociación lo pone el que gana: aquí no se
         // cambia (el próximo cambio de ganador lo pisaría). Se guarda con el valor que ya tiene.
-        if ($this->costoNegociacionBloqueado((int) $id)) {
+        $teniaGanadora = $this->costoNegociacionBloqueado((int) $id);
+        if ($teniaGanadora) {
             $actual = DB::selectOne('SELECT costo_negociacion FROM public.producto WHERE pro_id = ?', [(int) $id])->costo_negociacion ?? null;
             $pedido = $request->input('costo_negociacion');
             if ($pedido !== null && $pedido !== '' && ($actual === null || round((float) $pedido, 2) !== round((float) $actual, 2))) {
                 return response()->json(RespuestaApi::returnResultado('error',
-                    'El costo de negociación lo pone el proveedor que gana (Dropshipping): no se puede cambiar aquí.', null));
+                    'El costo de negociación lo pone el proveedor (Dropshipping): no se puede cambiar aquí.', null));
             }
             $payload['costo_negociacion'] = $actual;
         }
 
         try {
-            $resultado = DB::selectOne('SELECT crm.fn_producto_modificar(?::jsonb) AS pro_id', [json_encode($payload + ['auditoria' => $this->contextoAuditoriaForense($request)])]);
+            $auditoria = $this->contextoAuditoriaForense($request);
+            $resultado = DB::transaction(function () use ($payload, $auditoria, $id) {
+                $fila = DB::selectOne('SELECT crm.fn_producto_modificar(?::jsonb) AS pro_id', [json_encode($payload + ['auditoria' => $auditoria])]);
+                // Dropshipping: el costo de negociación se recalcula siempre. Un cambio de categoría o del costo nuestro
+                // decide si va el del proveedor de menor costo (solo si es menor que el nuestro) o el nuestro.
+                DB::selectOne('SELECT inventarios.fn_dropshipping_ganadores_recalcular(ARRAY[?]::integer[], ARRAY[?]::integer[], ?::jsonb)',
+                    [(int) $id, (int) $id, json_encode($auditoria)]);
+
+                return $fila;
+            });
 
             // El menú de la tienda (categorías con productos) va en caché.
             CategoriasTiendaController::limpiarCache();
@@ -363,7 +373,15 @@ class ProductoController extends Controller
             CategoriasTiendaController::limpiarCache();
             ProductosTiendaController::limpiarCache();
 
-            return response()->json(RespuestaApi::returnResultado('success', 'Producto actualizado', ['pro_id' => $id]));
+            $datos = ['pro_id' => $id];
+            // "Mostrar todas las ofertas" cambia el costo de negociación (prendido: el nuestro; apagado: el del proveedor
+            // de menor costo): se devuelve para que la ficha del producto lo muestre y sepa si se puede editar.
+            if ($request->input('campo') === 'pro_ofertas_todas') {
+                $datos['costo_negociacion'] = DB::selectOne('SELECT costo_negociacion FROM public.producto WHERE pro_id = ?', [$id])->costo_negociacion ?? null;
+                $datos['costo_negociacion_bloqueado'] = $this->costoNegociacionBloqueado($id);
+            }
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Producto actualizado', $datos));
         } catch (QueryException $e) {
             return $this->errorTraducido($e, 'No se pudo cambiar la marca web del producto');
         }

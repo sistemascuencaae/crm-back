@@ -10,6 +10,7 @@ use App\Http\Traits\PermisoMenuTrait;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 
@@ -34,9 +35,12 @@ class ProveedorProductoController extends Controller
         'PRODUCTO_NO_EXISTE' => 'El producto del proveedor ya no existe.',
         'PRODUCTO_YA_APROBADO' => 'El producto ya está aprobado.',
         'CAMBIOS_PENDIENTES' => 'Primero revise todos sus cambios: apruébelos o recháce los que no sirvan.',
+        'PRODUCTO_SIN_CONTENIDO' => 'Para aprobar el producto necesita al menos un contenido aprobado (imágenes, ficha, 360 o descripción).',
+        'SIN_CONTENIDO' => 'No se puede aprobar: el producto quedaría sin ningún contenido (imágenes, ficha, 360 o descripción). Rechácelo.',
         'MOTIVO_REQUERIDO' => 'Escriba por qué lo rechaza: el proveedor lo verá.',
         'MOTIVO_LARGO' => 'El motivo admite máximo 300 caracteres.',
         'CAMBIO_NO_EXISTE' =>'Ese cambio ya no está en revisión (puede que otro usuario ya lo revisó o el proveedor lo descartó).',
+        'CAMBIO_MODIFICADO' => 'El proveedor cambió lo que estaba revisando: la pantalla se actualizó, revíselo de nuevo.',
         'CODIGO_EXTERNO_DUPLICADO' => 'El proveedor ya usa ese código en otro producto: no se puede aprobar.',
         'uq_productos_proveedores_codigo' => 'El proveedor ya usa ese código en otro producto: no se puede aprobar.',
         'PRODUCTO_BLOQUEADO' => 'El producto está abierto en edición en Dynamo. Intente de nuevo en unos minutos.',
@@ -148,12 +152,14 @@ class ProveedorProductoController extends Controller
         try {
             DB::selectOne('SELECT inventarios.fn_producto_proveedor_aprobar(?::jsonb) AS pro_id', [json_encode([
                 'ppr_id' => $id,
+                // El código que se vio al revisar: si el proveedor lo cambió después, la base no lo aprueba.
+                'codigo' => mb_substr((string) $request->input('codigo', ''), 0, 30),
                 'auditoria' => $this->contextoAuditoriaForense($request),
             ])]);
             CategoriasTiendaController::limpiarCache();
             $this->limpiarCachesTienda();
 
-            return response()->json(RespuestaApi::returnResultado('success', 'Producto aprobado: ya compite y sale en la tienda', ['ppr_id' => $id]));
+            return response()->json(RespuestaApi::returnResultado('success', 'Producto aprobado: ya sale en la tienda', ['ppr_id' => $id]));
         } catch (QueryException $e) {
             return $this->errorTraducido($e, 'No se pudo aprobar el producto');
         }
@@ -170,6 +176,7 @@ class ProveedorProductoController extends Controller
         $validator = Validator::make($request->all(), [
             'tipo' => 'required|in:' . self::TIPOS,
             'motivo' => 'nullable|string|max:300',
+            'marca' => 'nullable|string|max:100',
         ], [
             'tipo.required' => 'Elija qué cambio revisar.',
             'tipo.in' => 'Elija qué cambio revisar.',
@@ -185,6 +192,8 @@ class ProveedorProductoController extends Controller
                 'ppr_id' => $id,
                 'tipo' => $request->input('tipo'),
                 'motivo' => trim((string) $request->input('motivo', '')),
+                // La marca de la propuesta que se mostró: si el proveedor la cambió después, la base no la resuelve.
+                'marca' => (string) $request->input('marca', ''),
                 'auditoria' => $this->contextoAuditoriaForense($request),
             ])]);
             // Los archivos que ya no usa ninguna versión.
@@ -232,6 +241,9 @@ class ProveedorProductoController extends Controller
             }
         }
 
-        return response()->json(RespuestaApi::returnResultado('error', $porDefecto, $e->getMessage()));
+        // El detalle (SQL y datos) va al log, nunca a la respuesta.
+        Log::error('Proveedores - productos: ' . $porDefecto, ['error' => $e->getMessage()]);
+
+        return response()->json(RespuestaApi::returnResultado('error', $porDefecto, null));
     }
 }

@@ -362,6 +362,7 @@ Route::prefix('public/pagina-web/carrito')->middleware('throttle:120,1,carrito')
         Route::post('compartido/{clave}', [CarritoTiendaController::class, 'abrirCompartido'])
             ->where('clave', '[A-Za-z0-9]{48}')->middleware('throttle:30,1,carrito-compartido');
         Route::post('nuevo', [CarritoTiendaController::class, 'nuevo']);
+        Route::post('dejar', [CarritoTiendaController::class, 'dejar']);
     });
     Route::post('unir', [CarritoTiendaController::class, 'unir'])->middleware('cliente.sesion');
 });

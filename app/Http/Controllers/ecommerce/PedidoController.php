@@ -162,6 +162,11 @@ class PedidoController extends Controller
                 return response()->json(['code' => 404] + RespuestaApi::returnResultado('error', 'El pedido no existe.', null));
             }
             $pedido = json_decode($fila->p, true);
+            // El enlace del pedido (el mismo de los correos: se abre sin iniciar sesión); la dirección es la de la tienda
+            $acceso = DB::selectOne('SELECT ped_acceso FROM ecommerce.pedidos WHERE ped_id = ?', [$pedId])->ped_acceso ?? null;
+            if ($acceso !== null) {
+                $pedido['pedido_url'] = rtrim(config('app.tienda_url'), '/') . '/pedido/' . $acceso;
+            }
             if ($this->proveedorSesion() === null) {
                 $pedido['linea_tiempo'] = json_decode(DB::selectOne('SELECT ecommerce.fn_pedido_linea_tiempo(?) AS l', [$pedId])->l, true);
             }

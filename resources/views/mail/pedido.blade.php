@@ -154,7 +154,7 @@
                     <tr>
                         <td style="padding:28px 24px 24px; font-size:12px; color:#6B7280; line-height:1.5; text-align:center;">
                             Este correo se envió automáticamente. Por favor, no lo respondas.<br>
-                            Puedes ver el estado de tu pedido en cualquier momento en <a href="{{ $object->enlace }}" style="color:#DF1122;">{{ $object->sin_cuenta ? 'este enlace' : 'Mis pedidos' }}</a>.
+                            Puedes ver el estado de tu pedido en cualquier momento en <a href="{{ $object->enlace }}" style="color:#DF1122;">este enlace</a>.
                         </td>
                     </tr>
                 </table>

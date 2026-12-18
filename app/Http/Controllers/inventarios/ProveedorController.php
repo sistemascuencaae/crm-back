@@ -34,6 +34,9 @@ class ProveedorController extends Controller
         'TIPO_NO_TRANSACCIONAL' => 'Solo se pueden asignar tipos transaccionales (último nivel, activos y con movimiento).',
         'CAMPO_INVALIDO:tpr_id' => 'El tipo de producto no es válido.',
         'CAMPO_INVALIDO:cli_ids' => 'Elija al menos un proveedor.',
+        // Al cambiar sus tipos se recalcula el costo de negociación de sus productos (dropshipping).
+        'PRODUCTO_BLOQUEADO' => 'Un producto del proveedor está abierto en edición en Dynamo. Intente de nuevo en unos minutos.',
+        'USUARIO_SIN_DYNAMO' => 'Su usuario no tiene usuario en Dynamo: no se puede registrar la bitácora del costo de negociación.',
     ];
 
     private const REGLAS_TIPOS = [

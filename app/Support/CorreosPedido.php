@@ -53,9 +53,8 @@ class CorreosPedido
                     $datos->enlace = rtrim(config('app.crm_url'), '/') . self::RUTA_CRM_PROVEEDOR;
                     Mail::to($correos)->send(new SendMailPedidoProveedor($datos));
                 } else {
-                    // Hecho sin cuenta: su enlace privado (sirve sin iniciar sesión); con cuenta: "Mis pedidos"
+                    // El enlace del pedido (con cuenta o sin cuenta: se abre sin iniciar sesión); sin clave, "Mis pedidos"
                     $acceso = $pedido['enlace_acceso'] ?? null;
-                    $datos->sin_cuenta = $acceso !== null;
                     $datos->enlace = rtrim(config('app.tienda_url'), '/') . ($acceso !== null ? '/pedido/' . $acceso : '/mis-pedidos/' . $pedido['ped_id']);
                     Mail::to($correos)->send(new SendMailPedido($datos));
                 }

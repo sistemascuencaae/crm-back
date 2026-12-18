@@ -41,6 +41,7 @@ class CarritoTiendaController extends Controller
         'CLIENTE_NO_EXISTE'      => 'Tu sesión venció. Vuelve a ingresar.',
         'VENDEDOR_NO_EXISTE'     => 'Ese código de vendedor no existe o no está activo.',
         'CARRITO_COMPARTIDO_NO_EXISTE' => 'Ese carrito compartido ya no existe.',
+        'CARRITO_COMPARTIDO_COMPRADO' => 'Ese carrito compartido ya se compró. Seguimos con tu carrito: vuelve a intentarlo.',
     ];
 
     // Aviso de una línea (lo decide la base) -> texto para la tienda
@@ -172,6 +173,29 @@ class CarritoTiendaController extends Controller
         return $this->escribir('fn_carrito_nuevo', $dueno, [], 'Nuevo carrito', 'No se pudo empezar un carrito nuevo');
     }
 
+    // POST public/pagina-web/carrito/dejar   (con la cabecera X-Carrito-Compartido) — dejar el carrito compartido: si es
+    // el propio (se compartió desde aquí) la base lo suelta. Responde el carrito propio (ya sin el enlace).
+    public function dejar(Request $request)
+    {
+        $dueno = $this->dueno($request);
+        $propio = $dueno;
+        unset($propio['enlace']);
+        if (empty($propio)) {
+            return $this->respuesta($this->vacio(), 'Dejaste el carrito compartido');
+        }
+        if (!isset($dueno['enlace'])) {
+            return $this->respuesta($this->carrito($propio), 'Dejaste el carrito compartido');
+        }
+
+        try {
+            DB::selectOne('SELECT ecommerce.fn_carrito_dejar(?::jsonb) AS id', [json_encode($dueno, JSON_UNESCAPED_UNICODE)]);
+
+            return $this->respuesta($this->carrito($propio), 'Dejaste el carrito compartido');
+        } catch (QueryException $e) {
+            return $this->respuestaError($e, 'No se pudo dejar el carrito compartido');
+        }
+    }
+
     // -----------------------------------------------------------------
 
     // Llama a la escritura con {dueño + datos} y responde el carrito del dueño (y el token nuevo del invitado, si se generó)
@@ -207,7 +231,7 @@ class CarritoTiendaController extends Controller
     private function vacio(): array
     {
         return ['lineas' => [], 'total' => 0, 'unidades' => 0, 'hay_avisos' => false, 'hay_cambios_precio' => false,
-                'vendedor' => null, 'enlace' => null, 'comprado' => false];
+                'vendedor' => null, 'enlace' => null, 'comprado' => false, 'ajeno' => false, 'pedido_acceso' => null];
     }
 
     // De quién es el carrito: {clw_id} con sesión, {huella} del invitado con token, o null (invitado sin token).

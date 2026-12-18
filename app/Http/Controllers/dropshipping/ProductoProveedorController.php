@@ -13,6 +13,7 @@ use App\Servicios\PaginaWeb\LimpiadorDocumento;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\IOFactory;
@@ -53,7 +54,9 @@ class ProductoProveedorController extends Controller
         'OFERTA_DUPLICADA' => 'El proveedor ya tiene registrado ese producto.',
         'uq_productos_proveedores_pro_cli' => 'El proveedor ya tiene registrado ese producto.',
         'PRODUCTO_NO_EXISTE' => 'El producto no existe o no es del proveedor.',
-        'PRODUCTO_CON_PEDIDOS_EN_CURSO' => 'Este producto tiene pedidos en curso. Desactívelo para que no se venda más y elimínelo cuando los entregue.',
+        'PRODUCTO_CON_PEDIDOS_EN_CURSO' => 'Este producto tiene pedidos en curso: se puede eliminar cuando estén entregados.',
+        'PRODUCTO_EN_PAPELERA' => 'El producto está en la papelera: no se puede cambiar.',
+        'CATEGORIA_NO_ASIGNADA' => 'La categoría del producto ya no está asignada al proveedor: no se puede cambiar (sí eliminar).',
         'PRODUCTO_BLOQUEADO' => 'El producto está abierto en edición en Dynamo. Intente de nuevo en unos minutos.',
         'CODIGO_EXTERNO_REQUERIDO' => 'Ingrese el código del proveedor.',
         'CODIGO_EXTERNO_NO_VALIDO' => 'El código del proveedor solo puede tener letras, números, punto, guion y guion bajo (sin espacios).',
@@ -91,7 +94,7 @@ class ProductoProveedorController extends Controller
     // actualiza solo el costo, buscando por el código del proveedor.
     private const CARGA_COLUMNAS = ['SKU', 'CODIGO', 'COSTO'];
     private const COSTOS_COLUMNAS = ['CODIGO', 'COSTO'];
-    private const CARGA_MAXIMO_KB = 2048;
+    private const CARGA_MAXIMO_KB = 1024;
     private const CARGA_MAXIMO_FILAS = 2000;
 
     public function __construct()
@@ -142,7 +145,8 @@ class ProductoProveedorController extends Controller
                 'tamanio' => $tamanio,
             ]));
         } catch (\Throwable $th) {
-            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron listar los proveedores', $th->getMessage()));
+            Log::error('Dropshipping: no se pudieron listar los proveedores', ['error' => $th->getMessage()]);
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron listar los proveedores', null));
         }
     }
 
@@ -230,12 +234,13 @@ class ProductoProveedorController extends Controller
         }
 
         $validator = Validator::make($request->all(), [
-            'cli_id' => 'nullable|integer',
+            'cli_id' => 'nullable|integer|min:1|max:2147483647',
             'pro_id' => 'required|integer',
             'codigo_externo' => 'required|string|max:30',
-            'costo' => 'required|numeric|gt:0',
+            'costo' => 'required|numeric|gt:0|max:9999999999.99',
         ], [
             'pro_id.required' => 'Elija el producto.',
+            'costo.max' => 'El costo admite máximo 9999999999.99.',
         ]);
 
         if ($validator->fails()) {
@@ -266,9 +271,11 @@ class ProductoProveedorController extends Controller
         }
 
         $validator = Validator::make($request->all(), [
-            'cli_id' => 'nullable|integer',
+            'cli_id' => 'nullable|integer|min:1|max:2147483647',
             'codigo_externo' => 'required|string|max:30',
-            'costo' => 'required|numeric|gt:0',
+            'costo' => 'required|numeric|gt:0|max:9999999999.99',
+        ], [
+            'costo.max' => 'El costo admite máximo 9999999999.99.',
         ]);
         if ($validator->fails()) {
             return response()->json(RespuestaApi::returnResultado('error', 'Datos inválidos: ' . $validator->errors()->first(), $validator->errors()));
@@ -350,6 +357,11 @@ class ProductoProveedorController extends Controller
     // internos (la base lo revisa: un proveedor no ve los costos de los demás). GET proveedoresProducto/{id} (id = pro_id)
     public function proveedoresProducto(int $id)
     {
+        // Es de la pantalla Inventarios > Productos: sin ese menú no se ven los costos de los proveedores.
+        if (!$this->tienePermiso('PRODUCTOS', 'ejecutar')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Su perfil no tiene permiso para Inventarios > Productos.', null));
+        }
+
         try {
             $registros = DB::select('SELECT * FROM inventarios.fn_producto_proveedores_listar(?, ?)', [auth('api')->id(), $id]);
             // Si la tienda muestra todas sus ofertas (interruptor de la pestaña).
@@ -402,7 +414,7 @@ class ProductoProveedorController extends Controller
 
         $validator = Validator::make($request->all(), [
             'ppr_id' => 'required|integer|min:1',
-            'cli_id' => 'nullable|integer',
+            'cli_id' => 'nullable|integer|min:1|max:2147483647',
             'imagen' => 'required|file|mimetypes:image/webp|max:' . self::IMAGEN_MAXIMO_KB,
         ], [
             'imagen.required' => 'Elija una imagen.',
@@ -476,7 +488,7 @@ class ProductoProveedorController extends Controller
 
         $validator = Validator::make($request->all(), [
             'ppr_id' => 'required|integer|min:1',
-            'cli_id' => 'nullable|integer',
+            'cli_id' => 'nullable|integer|min:1|max:2147483647',
             'ppi_ids' => 'required|array|max:50',
             'ppi_ids.*' => 'integer|min:1',
         ]);
@@ -508,7 +520,7 @@ class ProductoProveedorController extends Controller
 
         $validator = Validator::make($request->all(), [
             'ppr_id' => 'required|integer|min:1',
-            'cli_id' => 'nullable|integer',
+            'cli_id' => 'nullable|integer|min:1|max:2147483647',
             'imagen' => 'required|file|mimetypes:image/webp|max:' . self::IMAGEN_MAXIMO_KB,
         ], [
             'imagen.required' => 'Elija una imagen.',
@@ -580,7 +592,7 @@ class ProductoProveedorController extends Controller
 
         $validator = Validator::make($request->all(), [
             'ppr_id' => 'required|integer|min:1',
-            'cli_id' => 'nullable|integer',
+            'cli_id' => 'nullable|integer|min:1|max:2147483647',
             'valores' => 'present|array',
             'sueltas' => 'present|array|max:20',
         ]);
@@ -649,7 +661,7 @@ class ProductoProveedorController extends Controller
 
         $validator = Validator::make($request->all(), [
             'ppr_id' => 'required|integer|min:1',
-            'cli_id' => 'nullable|integer',
+            'cli_id' => 'nullable|integer|min:1|max:2147483647',
             'imagen' => 'required|file|mimetypes:image/webp|max:' . self::IMAGEN_MAXIMO_KB,
         ], [
             'imagen.required' => 'Elija una foto.',
@@ -699,7 +711,7 @@ class ProductoProveedorController extends Controller
 
         $validator = Validator::make($request->all(), [
             'ppr_id' => 'required|integer|min:1',
-            'cli_id' => 'nullable|integer',
+            'cli_id' => 'nullable|integer|min:1|max:2147483647',
             'imagenes' => 'required|array',
             'imagenes.*' => 'string|max:60',
         ], ['imagenes.required' => 'Suba las fotos de la vista 360°.']);
@@ -752,9 +764,13 @@ class ProductoProveedorController extends Controller
     // { ppr_id, cli_id?, imagenes: [nombre…] }
     public function descartarImagenes360(Request $request)
     {
+        if (!$this->tienePermiso(self::MENU, 'edit')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Su perfil no tiene permiso para editar productos en Dropshipping.', null));
+        }
+
         $validator = Validator::make($request->all(), [
             'ppr_id' => 'required|integer|min:1',
-            'cli_id' => 'nullable|integer',
+            'cli_id' => 'nullable|integer|min:1|max:2147483647',
             'imagenes' => 'required|array',
             'imagenes.*' => 'string|max:60',
         ]);
@@ -806,7 +822,7 @@ class ProductoProveedorController extends Controller
 
         $validator = Validator::make($request->all(), [
             'ppr_id' => 'required|integer|min:1',
-            'cli_id' => 'nullable|integer',
+            'cli_id' => 'nullable|integer|min:1|max:2147483647',
             'contenido' => 'present|nullable|string|max:500000',
         ], ['contenido.max' => 'La descripción es demasiado larga.']);
         if ($validator->fails()) {
@@ -824,7 +840,7 @@ class ProductoProveedorController extends Controller
                 'auditoria' => $this->contextoAuditoriaForense($request),
             ])])->r, true);
             // Las imágenes que ya no usa ninguna de sus dos versiones (la aprobada y la propuesta).
-            $this->borrarImagenesDescripcion($proId, $pprId, trim((string) $r['contenidos']) === '' ? null : $r['contenidos']);
+            $this->borrarImagenesDescripcion($proId, $pprId, (string) $r['contenidos']);
 
             return response()->json(RespuestaApi::returnResultado('success',
                 $this->hayCambio($pprId, 'DESCRIPCION') ? 'Descripción enviada: queda pendiente de aprobación'
@@ -846,7 +862,7 @@ class ProductoProveedorController extends Controller
         }
 
         $validator = Validator::make($request->all(), [
-            'cli_id' => 'nullable|integer',
+            'cli_id' => 'nullable|integer|min:1|max:2147483647',
             'imagen' => 'required|file|mimetypes:image/webp,image/jpeg,image/png|max:' . self::IMAGEN_MAXIMO_KB,
         ], [
             'imagen.required' => 'Elija una imagen.',
@@ -946,7 +962,7 @@ class ProductoProveedorController extends Controller
         }
 
         $validator = Validator::make($request->all(), [
-            'cli_id' => 'nullable|integer',
+            'cli_id' => 'nullable|integer|min:1|max:2147483647',
             'tpr_id' => 'required|integer',
             'validar' => 'required|boolean',
             'archivo' => 'required|file|max:' . self::CARGA_MAXIMO_KB,
@@ -955,7 +971,7 @@ class ProductoProveedorController extends Controller
             'validar.*' => 'No se indicó si solo se valida.',
             'archivo.required' => 'Elija el archivo Excel.',
             'archivo.file' => 'Elija el archivo Excel.',
-            'archivo.max' => 'El archivo admite máximo 2 MB.',
+            'archivo.max' => 'El archivo admite máximo 1 MB.',
         ]);
         if ($validator->fails()) {
             return response()->json(RespuestaApi::returnResultado('error', $validator->errors()->first(), null));
@@ -1008,7 +1024,7 @@ class ProductoProveedorController extends Controller
         }
 
         $validator = Validator::make($request->all(), [
-            'cli_id' => 'nullable|integer',
+            'cli_id' => 'nullable|integer|min:1|max:2147483647',
             'tpr_id' => 'required|integer',
             'validar' => 'required|boolean',
             'archivo' => 'required|file|max:' . self::CARGA_MAXIMO_KB,
@@ -1017,7 +1033,7 @@ class ProductoProveedorController extends Controller
             'validar.*' => 'No se indicó si solo se valida.',
             'archivo.required' => 'Elija el archivo Excel.',
             'archivo.file' => 'Elija el archivo Excel.',
-            'archivo.max' => 'El archivo admite máximo 2 MB.',
+            'archivo.max' => 'El archivo admite máximo 1 MB.',
         ]);
         if ($validator->fails()) {
             return response()->json(RespuestaApi::returnResultado('error', $validator->errors()->first(), null));
@@ -1113,7 +1129,7 @@ class ProductoProveedorController extends Controller
 
         $validator = Validator::make($request->all(), [
             'tipo' => 'required|in:CODIGO,IMAGENES,FICHA,VISTA_360,DESCRIPCION',
-            'cli_id' => 'nullable|integer',
+            'cli_id' => 'nullable|integer|min:1|max:2147483647',
         ]);
         if ($validator->fails()) {
             return response()->json(RespuestaApi::returnResultado('error', 'Datos inválidos: ' . $validator->errors()->first(), null));
@@ -1218,6 +1234,9 @@ class ProductoProveedorController extends Controller
             }
         }
 
-        return response()->json(RespuestaApi::returnResultado('error', $porDefecto, $e->getMessage()));
+        // El detalle (SQL y datos) va al log, nunca a la respuesta: la ven los proveedores.
+        Log::error('Dropshipping: ' . $porDefecto, ['error' => $e->getMessage()]);
+
+        return response()->json(RespuestaApi::returnResultado('error', $porDefecto, null));
     }
 }
