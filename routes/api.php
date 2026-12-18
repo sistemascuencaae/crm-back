@@ -205,6 +205,7 @@ use App\Http\Controllers\inventarios\TipoProductoController;
 use App\Http\Controllers\inventarios\MarcaController;
 use App\Http\Controllers\inventarios\ProveedorController;
 use App\Http\Controllers\dropshipping\ProductoProveedorController;
+use App\Http\Controllers\multinivel\ClientesMultinivelController;
 use App\Http\Controllers\inventarios\ProveedorProductoController;
 use App\Http\Controllers\ecommerce\HeaderController;
 use App\Http\Controllers\ecommerce\FooterController;
@@ -2336,6 +2337,11 @@ Route::group(["prefix" => "inventarios", 'middleware' => ['jwt.auth', 'usuario.a
     Route::post('/aprobarCambioProveedor/{id}', [ProveedorProductoController::class, 'aprobarCambio'])->whereNumber('id');
     Route::post('/rechazarCambioProveedor/{id}', [ProveedorProductoController::class, 'rechazarCambio'])->whereNumber('id');
     Route::post('/aprobarProductoProveedor/{id}', [ProveedorProductoController::class, 'aprobarProducto'])->whereNumber('id');
+});
+
+// MULTINIVEL: listado de clientes de los corredores, solo lectura.
+Route::group(["prefix" => "multinivel", 'middleware' => ['jwt.auth', 'usuario.activo', 'verificar.version']], function () {
+    Route::get('/clientes', [ClientesMultinivelController::class, 'clientes']);
 });
 
 // DROPSHIPPING: pantallas de los proveedores. El proveedor sale del usuario de la sesión (la base lo decide).
