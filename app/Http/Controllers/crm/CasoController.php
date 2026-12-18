@@ -1179,6 +1179,30 @@ class CasoController extends Controller
         }
     }
 
+    // 17-dic: la barra del cliente arriba de los tabs del caso: los 4 contadores y los otros casos activos para el aviso
+    // (crm.fn_caso_resumen_cliente). Sin identificación en el caso, data = null.
+    public function resumenClienteCaso($casoId)
+    {
+        $log = new Funciones();
+        try {
+            $fila = DB::selectOne('SELECT * FROM crm.fn_caso_resumen_cliente(?)', [(int) $casoId]);
+            if (!$fila) {
+                return response()->json(RespuestaApi::returnResultado('success', 'El caso no tiene cliente', null));
+            }
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Resumen del cliente del caso', [
+                'total_casos' => (int) $fila->total_casos,
+                'casos_activos' => (int) $fila->casos_activos,
+                'referencias' => (int) $fila->referencias,
+                'solicitudes' => (int) $fila->solicitudes,
+                'otros_activos' => json_decode($fila->otros_activos ?? '[]', true) ?? [],
+            ]));
+        } catch (Exception $e) {
+            $log->logError(CasoController::class, 'Error al leer el resumen del cliente del caso #' . $casoId, $e);
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo leer el resumen del cliente.', null));
+        }
+    }
+
     // 26-nov: las opciones de los filtros de comportamiento y tipo de cliente del Kanban y la lista (los catálogos y
     // SIN DATOS, crm.fn_caso_perfil_comportamiento_opciones)
     public function perfilComportamientoOpciones()

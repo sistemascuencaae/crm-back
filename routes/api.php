@@ -1184,6 +1184,8 @@ Route::group(['prefix' => 'crm', 'middleware' => ['jwt.auth', 'usuario.activo', 
     Route::get('/casoConsultaGarancheck/{caso_id}', [CasoConsultaGarancheckController::class, 'mostrar'])->where('caso_id', '[0-9]+');
     // 26-nov: comportamiento y tipo de cliente del caso (cabecera del modal; la misma regla de la tarjeta del tablero)
     Route::get('/perfilComportamientoCaso/{caso_id}', [CasoController::class, 'perfilComportamientoCaso'])->where('caso_id', '[0-9]+');
+    // 17-dic: la barra del cliente arriba de los tabs del caso (4 contadores y los otros casos activos del aviso)
+    Route::get('/resumenClienteCaso/{caso_id}', [CasoController::class, 'resumenClienteCaso'])->where('caso_id', '[0-9]+');
     // 26-nov: opciones de los filtros de comportamiento y tipo de cliente (Kanban y lista)
     Route::get('/perfilComportamientoOpciones', [CasoController::class, 'perfilComportamientoOpciones']);
     // 30-oct (fase 3b de Yupana): el botón Calificar / Reintentar del caso: consulta con la agencia del caso, casa la consulta y guarda la calificación.
