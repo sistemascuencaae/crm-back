@@ -4,39 +4,52 @@ namespace App\Http\Controllers\ecommerce;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\RespuestaApi;
+use App\Support\CorreosPedido;
+use App\Support\RastreoTransportista;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
-// Pedidos de la tienda desde el CRM (Ecommerce > Pedidos): listar, ver, preparar, despachar (transportista + guía),
-// entregar y anular. Por ahora vendemos y despachamos nosotros (sin proveedores). Las reglas viven en
-// ecommerce.fn_pedido_* (database/sql/pedidos.sql): validan el estado, guardan y auditan (módulo PEDIDOS).
-// Cada escritura manda {datos, auditoria} (estándar de Clientes).
+// Pedidos de la tienda desde el CRM (Ecommerce > Pedidos): solo los pagados. Cada pedido se divide en ENVÍOS, uno por
+// remitente (cada proveedor de dropshipping y Almacenes España). Aquí: listar (con el filtro por remitente), ver y, por envío: aceptar y despachar (transportista + guía); entregado lo marca solo el rastreo de la transportista. Un pedido pagado
+// no se rechaza ni cambia de remitente: cada remitente despacha el suyo sí o sí. Los proveedores trabajan los suyos aquí
+// mismo (ver abajo). Las reglas viven en ecommerce.fn_pedido_* (database/sql/pedidos*.sql,
+// pedidos_envios.sql): validan el estado, guardan, auditan (módulo PEDIDOS) y anotan los correos al cliente y a los
+// proveedores, que se envían después de cada acción (App\Support\CorreosPedido). Cada escritura manda
+// {datos, auditoria} (estándar de Clientes).
+// También lo usa el perfil DROPSHIPPING (15-dic-2026): con un usuario ligado a un proveedor la base deja ver y atender solo sus
+// envíos (fn_pedido_proveedor_sesion, fn_pedido_foto_sesion; database/sql/pedidos_tienda_proveedor.sql).
 class PedidoController extends Controller
 {
     // Código que lanza la función PG -> mensaje para el usuario. %s: el número del código (largo máximo)
     private const MENSAJES_ERROR = [
-        'PEDIDO_NO_EXISTE'       => 'El pedido no existe.',
-        'PEDIDO_ESTADO_INVALIDO' => 'El pedido ya cambió de estado. Actualice la lista.',
-        'CAMPO_REQUERIDO'        => 'El campo es requerido.',
-        'CAMPO_MUY_LARGO'        => 'Máximo %s caracteres.',
-        'TRANSPORTISTA_NO_EXISTE'=> 'Elija una transportista activa.',
-        'GUIA_INVALIDA'          => 'Solo letras, números y guion (4 a 40).',
+        'PEDIDO_NO_EXISTE'        => 'El pedido no existe.',
+        'PEDIDO_ESTADO_INVALIDO'  => 'El pedido ya cambió de estado. Actualice la lista.',
+        'ENVIO_NO_EXISTE'         => 'El envío no existe.',
+        'ENVIO_ESTADO_INVALIDO'   => 'El envío ya cambió de estado. Vuelva a abrir el pedido.',
+        'CAMPO_REQUERIDO'         => 'El campo es requerido.',
+        'CAMPO_MUY_LARGO'         => 'Máximo %s caracteres.',
+        'TRANSPORTISTA_NO_EXISTE' => 'Elija una transportista activa.',
+        'GUIA_INVALIDA'           => 'Solo letras, números y guion (4 a 40).',
+        'REQUIERE_USUARIO'        => 'No se identificó al usuario.',
+        'USUARIO_SIN_PROVEEDOR'   => 'El usuario no está ligado a ningún proveedor. Se asigna en Configuración > Usuarios.',
     ];
 
-    // Estados del pedido para el filtro del CRM (los mismos de ck_pedidos_estado)
+    // Filtro de la lista: el estado del ENVÍO del remitente que se ve (uno por remitente en cada pedido;
+    // database/sql/pedidos_estado_por_remitente.sql). El estado del pedido completo lo ve el cliente.
     private const ESTADOS = [
-        ['id' => 'POR_PAGAR', 'label' => 'Por pagar'],
-        ['id' => 'PAGADO', 'label' => 'Pagado'],
-        ['id' => 'EN_PREPARACION', 'label' => 'En preparación'],
+        ['id' => 'NUEVO', 'label' => 'Nuevo'],
+        ['id' => 'ACEPTADO', 'label' => 'Aceptado'],
         ['id' => 'DESPACHADO', 'label' => 'Despachado'],
+        ['id' => 'EN_REPARTO', 'label' => 'En reparto'],
         ['id' => 'ENTREGADO', 'label' => 'Entregado'],
-        ['id' => 'ANULADO', 'label' => 'Anulado'],
     ];
 
-    // GET ecommerce/listPedidos?busqueda=&estado=&pagina=1&tamanio=20   → {registros, total, pagina, tamanio}
+    // GET ecommerce/listPedidos?busqueda=&estado=&cli_id=&pagina=1&tamanio=20   → {registros, total, pagina, tamanio}
+    // cli_id: vacío = todos; 0 = con envíos de Almacenes España; > 0 = con envíos de ese proveedor.
+    // El vendedor (venta asistida) se busca por su código en la búsqueda (sin combo: serían demasiados).
     public function listar(Request $request)
     {
         try {
@@ -44,8 +57,12 @@ class PedidoController extends Controller
             $tamanio  = min(max((int) $request->query('tamanio', 20), 1), 100);
             $busqueda = trim((string) $request->query('busqueda', ''));
             $estado   = trim((string) $request->query('estado', ''));
+            $cliId    = trim((string) $request->query('cli_id', ''));
+            $cliId    = ctype_digit($cliId) ? (int) $cliId : null;
+            // Usuario de un proveedor: siempre sus envíos, llegue el cli_id que llegue
+            $cliId    = $this->proveedorSesion() ?? $cliId;
 
-            $registros = DB::select('SELECT * FROM ecommerce.fn_pedido_listar_paginacion(?, ?, ?, ?)', [$pagina, $tamanio, $busqueda, $estado]);
+            $registros = DB::select('SELECT * FROM ecommerce.fn_pedido_listar_paginacion(?, ?, ?, ?, ?)', [$pagina, $tamanio, $busqueda, $estado, $cliId]);
 
             return response()->json(RespuestaApi::returnResultado('success', 'Pedidos listados con éxito', [
                 'registros' => $registros,
@@ -58,29 +75,107 @@ class PedidoController extends Controller
         }
     }
 
-    // GET ecommerce/catalogosPedidos → {estados, transportistas}
+    // GET ecommerce/catalogosPedidos → {estados, transportistas, proveedor, remitentes}
+    // remitentes: el combo del filtro (0 = Almacenes España y los proveedores que tienen o tuvieron envíos)
+    // proveedor: {id, label} si el usuario es de un proveedor (la lista queda fija en sus envíos, sin el filtro de
+    // remitente); null = usuario interno
     public function catalogos()
     {
         try {
+            $cliId = $this->proveedorSesion();
+            $proveedor = $cliId === null ? null : [
+                'id'    => $cliId,
+                'label' => DB::selectOne('SELECT ecommerce.fn_pedido_remitente_nombre(?) AS n', [$cliId])->n,
+            ];
+
             return response()->json(RespuestaApi::returnResultado('success', 'Catálogos', [
                 'estados'        => self::ESTADOS,
                 'transportistas' => DB::select('SELECT * FROM ecommerce.fn_transportistas_catalogo()'),
+                'proveedor'      => $proveedor,
+                // Solo proveedores: sin elegir ninguno, la lista es la de Almacenes España (cli_id 0)
+                'remitentes'     => $proveedor ? [$proveedor] : DB::select('SELECT id, label FROM ecommerce.fn_pedido_remitentes_filtro() WHERE id > 0'),
             ]));
         } catch (QueryException $e) {
             return $this->error($e, 'No se pudieron cargar los catálogos');
         }
     }
 
-    // GET ecommerce/getPedido/{id}   (sin filas → code 404 en el cuerpo)
+    // GET ecommerce/enviosEnCaminoPedidos   Los envíos despachados o en reparto que se pueden consultar a la transportista
+    // (botón "Actualizar seguimiento": el front los consulta uno por uno) → [{pen_id, numero, envio, guia, ...}]
+    // Usuario de un proveedor: solo los suyos (lo decide la base)
+    public function enviosEnCamino()
+    {
+        try {
+            $envios = array_map(fn ($e) => [
+                'pen_id' => $e->pen_id, 'numero' => $e->numero, 'envio' => $e->envio, 'estado' => $e->estado,
+                'transportista' => $e->transportista, 'guia' => $e->guia,
+            ], DB::select('SELECT * FROM ecommerce.fn_pedido_rastreo_en_camino_sesion(?)', [auth('api')->id()]));
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Envíos en camino', $envios));
+        } catch (QueryException $e) {
+            return $this->error($e, 'No se pudieron cargar los envíos en camino');
+        }
+    }
+
+    // POST ecommerce/consultarSeguimientoEnvio/{penId}   Lee ahora la página de la transportista y guarda lo leído (la
+    // base decide si pasa a "En reparto" o "Entregado", igual que el comando de cada hora) y envía los correos que falten.
+    // → {pen_id, leido (false = la transportista no respondió), estado_antes, estado, cambio, ultimo_movimiento}
+    public function consultarSeguimientoEnvio(int $penId)
+    {
+        try {
+            // Usuario de un proveedor: solo un envío suyo
+            $e = DB::selectOne('SELECT * FROM ecommerce.fn_pedido_rastreo_en_camino_sesion(?) WHERE pen_id = ?', [auth('api')->id(), $penId]);
+            if ($e === null) {
+                return response()->json(RespuestaApi::returnResultado('error', 'El envío ya no está en camino.', null));
+            }
+
+            $leido = RastreoTransportista::leer($e->lector, $e->url, RastreoTransportista::SEGUNDOS_TIENDA);
+            $estado = $e->estado;
+            if ($leido !== null) {
+                DB::selectOne('SELECT ecommerce.fn_pedido_rastreo_guardar(?::jsonb)', [json_encode([
+                    'pen_id' => $e->pen_id, 'guia' => $e->guia, 'datos' => $leido,
+                ], JSON_UNESCAPED_UNICODE)]);
+                $estado = DB::selectOne('SELECT pen_estado FROM ecommerce.pedidos_envios WHERE pen_id = ?', [$e->pen_id])->pen_estado;
+                CorreosPedido::enviarPendientes((int) $e->ped_id);
+            }
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Seguimiento consultado', [
+                'pen_id'            => $e->pen_id,
+                'leido'             => $leido !== null,
+                'estado_antes'      => $e->estado,
+                'estado'            => $estado,
+                'cambio'            => $estado !== $e->estado,
+                'ultimo_movimiento' => $leido['movimientos'][0]['estado'] ?? ($leido['estado_actual'] ?? null),
+            ]));
+        } catch (QueryException $e) {
+            return $this->error($e, 'No se pudo consultar el seguimiento');
+        }
+    }
+
+    // GET ecommerce/getPedido/{id}   El pedido con sus envíos (sin filas → code 404 en el cuerpo). Usuario de un
+    // proveedor: solo su envío, sin los productos ni los totales de todo el pedido (lo decide la base)
     public function buscar(int $pedId)
     {
         try {
-            $fila = DB::selectOne('SELECT ecommerce.fn_pedido_foto(?) AS p', [$pedId]);
+            $fila = DB::selectOne('SELECT ecommerce.fn_pedido_foto_sesion(?, ?) AS p', [$pedId, auth('api')->id()]);
             if ($fila === null || $fila->p === null) {
                 return response()->json(['code' => 404] + RespuestaApi::returnResultado('error', 'El pedido no existe.', null));
             }
             $pedido = json_decode($fila->p, true);
-            $pedido['linea_tiempo'] = json_decode(DB::selectOne('SELECT ecommerce.fn_pedido_linea_tiempo(?) AS l', [$pedId])->l, true);
+            // El enlace del pedido (el mismo de los correos: se abre sin iniciar sesión); la dirección es la de la tienda
+            $acceso = DB::selectOne('SELECT ped_acceso FROM ecommerce.pedidos WHERE ped_id = ?', [$pedId])->ped_acceso ?? null;
+            if ($acceso !== null) {
+                $pedido['pedido_url'] = rtrim(config('app.tienda_url'), '/') . '/pedido/' . $acceso;
+            }
+            if ($this->proveedorSesion() === null) {
+                $pedido['linea_tiempo'] = json_decode(DB::selectOne('SELECT ecommerce.fn_pedido_linea_tiempo(?) AS l', [$pedId])->l, true);
+            }
+            // Seguimiento de cada envío con su historia completa (rechazos y cambios de remitente incluidos) y la última
+            // lectura de la página de la transportista (pestaña Seguimiento)
+            foreach ($pedido['envios'] ?? [] as $k => $envio) {
+                $pedido['envios'][$k]['historial'] = json_decode(DB::selectOne('SELECT ecommerce.fn_pedido_envio_historial(?) AS h', [$envio['pen_id']])->h, true);
+                $pedido['envios'][$k]['rastreo'] = json_decode(DB::selectOne('SELECT ecommerce.fn_pedido_envio_rastreo(?) AS r', [$envio['pen_id']])->r, true);
+            }
 
             return response()->json(RespuestaApi::returnResultado('success', 'Pedido', $pedido));
         } catch (QueryException $e) {
@@ -88,28 +183,18 @@ class PedidoController extends Controller
         }
     }
 
-    // POST ecommerce/prepararPedido/{id}   PAGADO → EN_PREPARACION
-    public function preparar(Request $request, int $pedId)
+    // POST ecommerce/aceptarEnvioPedido/{penId}   NUEVO → ACEPTADO (sin correo al cliente). Normalmente los nuestros; los de
+    // un proveedor los acepta él, pero el CRM puede hacerlo por él (por ejemplo, si avisó por teléfono)
+    public function aceptarEnvio(Request $request, int $penId)
     {
-        return $this->escribir('fn_pedido_preparar', $request, $pedId, [], 'Pedido en preparación', 'Error al preparar el pedido');
+        return $this->escribirEnvio('fn_pedido_envio_aceptar', $request, $penId, [], 'Envío aceptado', 'Error al aceptar el envío');
     }
 
-    // POST ecommerce/despacharPedido/{id}   {tra_id, guia}   → DESPACHADO (ya despachado: corrige la transportista o la guía)
-    public function despachar(Request $request, int $pedId)
+    // POST ecommerce/despacharEnvioPedido/{penId}   {tra_id, guia}   ACEPTADO → DESPACHADO (correo "Tu paquete ha sido
+    // enviado"). Ya despachado o en reparto: corrige la transportista o la guía
+    public function despacharEnvio(Request $request, int $penId)
     {
-        return $this->escribir('fn_pedido_despachar', $request, $pedId, $request->only(['tra_id', 'guia']), 'Pedido despachado', 'Error al despachar el pedido');
-    }
-
-    // POST ecommerce/entregarPedido/{id}   DESPACHADO → ENTREGADO
-    public function entregar(Request $request, int $pedId)
-    {
-        return $this->escribir('fn_pedido_entregar', $request, $pedId, [], 'Pedido entregado', 'Error al marcar el pedido como entregado');
-    }
-
-    // POST ecommerce/anularPedido/{id}   {motivo}   (solo si no está despachado)
-    public function anular(Request $request, int $pedId)
-    {
-        return $this->escribir('fn_pedido_anular', $request, $pedId, $request->only(['motivo']), 'Pedido anulado', 'Error al anular el pedido');
+        return $this->escribirEnvio('fn_pedido_envio_despachar', $request, $penId, $request->only(['tra_id', 'guia']), 'Envío despachado', 'Error al despachar el envío');
     }
 
     // GET ecommerce/pedidoAuditoria?ped_id=&pagina=1&tamanio=10&busqueda=
@@ -124,6 +209,11 @@ class PedidoController extends Controller
 
             if ($pedId <= 0) {
                 return response()->json(RespuestaApi::returnResultado('error', 'Pedido no válido', null));
+            }
+            // Usuario de un proveedor: solo de un pedido con un envío suyo
+            if ($this->proveedorSesion() !== null
+                && DB::selectOne('SELECT ecommerce.fn_pedido_foto_sesion(?, ?) AS p', [$pedId, auth('api')->id()])->p === null) {
+                return response()->json(RespuestaApi::returnResultado('error', 'El pedido no existe.', null));
             }
 
             $resumen = DB::selectOne('SELECT * FROM ecommerce.fn_pedido_auditoria_resumen(?)', [$pedId]);
@@ -143,18 +233,48 @@ class PedidoController extends Controller
 
     // -----------------------------------------------------------------
 
-    private function escribir(string $funcion, Request $request, int $pedId, array $datos, string $mensaje, string $mensajeGenerico)
+    // Acción sobre un envío → {pen_id, ped_id}. Después, los correos que dejó anotados (si uno falla, la acción ya quedó;
+    // se reintenta cada hora).
+    private function escribirEnvio(string $funcion, Request $request, int $penId, array $datos, string $mensaje, string $mensajeGenerico)
     {
         try {
-            $id = DB::selectOne("SELECT ecommerce.{$funcion}(?::jsonb) AS id", [json_encode(
-                ['ped_id' => $pedId] + $datos + ['auditoria' => $this->contextoAuditoriaForense($request)],
-                JSON_UNESCAPED_UNICODE
-            )])->id;
+            $id = (int) $this->ejecutar($funcion, ['pen_id' => $penId] + $datos, $request);
+            $pedId = (int) DB::selectOne('SELECT ped_id FROM ecommerce.pedidos_envios WHERE pen_id = ?', [$id])->ped_id;
+            CorreosPedido::enviarPendientes($pedId);
 
-            return response()->json(RespuestaApi::returnResultado('success', $mensaje, ['ped_id' => (int) $id]));
+            return response()->json(RespuestaApi::returnResultado('success', $mensaje, ['pen_id' => $id, 'ped_id' => $pedId]));
         } catch (QueryException $e) {
             return $this->error($e, $mensajeGenerico);
         }
+    }
+
+    // Usuario de un proveedor: va "proveedor" y la base solo le deja tocar sus envíos (fn_pedido_envio_bloquear)
+    private function ejecutar(string $funcion, array $datos, Request $request)
+    {
+        if ($this->proveedorSesion() !== null) {
+            $datos['proveedor'] = ['user_id' => auth('api')->id(), 'cli_id' => null];
+        }
+
+        return DB::selectOne("SELECT ecommerce.{$funcion}(?::jsonb) AS id", [json_encode(
+            $datos + ['auditoria' => $this->contextoAuditoriaForense($request)],
+            JSON_UNESCAPED_UNICODE
+        )])->id;
+    }
+
+    // El proveedor del usuario de la sesión (perfil DROPSHIPPING ligado a un proveedor); null = usuario interno, ve todo.
+    // Lo decide la base (ecommerce.fn_pedido_proveedor_sesion, database/sql/pedidos_tienda_proveedor.sql).
+    private ?int $proveedorSesion = null;
+    private bool $proveedorSesionLeido = false;
+
+    private function proveedorSesion(): ?int
+    {
+        if (!$this->proveedorSesionLeido) {
+            $cliId = DB::selectOne('SELECT ecommerce.fn_pedido_proveedor_sesion(?) AS c', [auth('api')->id()])->c;
+            $this->proveedorSesion = $cliId === null ? null : (int) $cliId;
+            $this->proveedorSesionLeido = true;
+        }
+
+        return $this->proveedorSesion;
     }
 
     // Contexto de auditoría (estándar de Clientes): el usuario del CRM que hace el cambio.

@@ -3,6 +3,10 @@
 namespace App\Http\Controllers\ecommerce;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\paginaWeb\ConfiguracionTiendaController;
+use App\Http\Controllers\paginaWeb\FooterTiendaController;
+use App\Http\Controllers\paginaWeb\HeaderTiendaController;
+use App\Http\Controllers\paginaWeb\PaginasTiendaController;
 use App\Http\Resources\RespuestaApi;
 use App\Servicios\PaginaWeb\ArchivosPaginaWeb;
 use App\Servicios\PaginaWeb\LimpiadorDocumento;
@@ -165,6 +169,7 @@ class DocumentosController extends Controller
 
         try {
             $resultado = DB::selectOne('SELECT ecommerce.fn_documento_add(?::jsonb) AS doc_id', [json_encode($this->payload($request) + ['auditoria' => $this->contextoAuditoriaForense($request)])]);
+            $this->limpiarCachesTienda();
 
             return response()->json(RespuestaApi::returnResultado('success', 'Documento creado con éxito', ['doc_id' => $resultado->doc_id]));
         } catch (QueryException $e) {
@@ -187,6 +192,7 @@ class DocumentosController extends Controller
             if ($pdfAnterior && array_key_exists('doc_pdf', $payload) && $payload['doc_pdf'] !== $pdfAnterior) {
                 $this->borrarPdfSinUso($pdfAnterior);
             }
+            $this->limpiarCachesTienda();
 
             return response()->json(RespuestaApi::returnResultado('success', 'Documento guardado con éxito', ['doc_id' => $resultado->doc_id]));
         } catch (QueryException $e) {
@@ -231,6 +237,7 @@ class DocumentosController extends Controller
         try {
             $payload = $this->payload($request) + ['doc_id_origen' => $id];
             $resultado = DB::selectOne('SELECT ecommerce.fn_documento_clonar(?::jsonb) AS doc_id', [json_encode($payload + ['auditoria' => $this->contextoAuditoriaForense($request)])]);
+            $this->limpiarCachesTienda();
 
             return response()->json(RespuestaApi::returnResultado('success', 'Documento clonado con éxito', ['doc_id' => $resultado->doc_id]));
         } catch (QueryException $e) {
@@ -369,6 +376,7 @@ class DocumentosController extends Controller
 
         try {
             $resultado = DB::selectOne('SELECT ecommerce.fn_documento_carpeta_edit(?::jsonb) AS dca_id', [json_encode($request->only(['dca_nombre', 'dca_padre_id', 'dca_ruta']) + ['dca_id' => $id, 'auditoria' => $this->contextoAuditoriaForense($request)])]);
+            $this->limpiarCachesTienda();
 
             return response()->json(RespuestaApi::returnResultado('success', 'Carpeta guardada con éxito', ['dca_id' => $resultado->dca_id]));
         } catch (QueryException $e) {
@@ -573,11 +581,23 @@ class DocumentosController extends Controller
     {
         try {
             DB::selectOne("SELECT ecommerce.$funcion(?::jsonb) AS id", [json_encode($datos + ['auditoria' => $this->contextoAuditoriaForense($request)])]);
+            $this->limpiarCachesTienda();
 
             return response()->json(RespuestaApi::returnResultado('success', $exito, $datos));
         } catch (QueryException $e) {
             return $this->errorTraducido($e, $porDefecto);
         }
+    }
+
+    // Un documento o una carpeta cambió (dirección, activo, papelera…): se borra lo que la tienda guarda con links a
+    // documentos (header, footer, configuración y páginas). Sus links guardan el número del documento/carpeta y la
+    // ruta se calcula al leer (ecommerce.fn_enlace_ruta), pero lo ya leído queda 60 s en caché con la ruta vieja.
+    private function limpiarCachesTienda(): void
+    {
+        HeaderTiendaController::limpiarCache();
+        FooterTiendaController::limpiarCache();
+        ConfiguracionTiendaController::limpiarCache();
+        PaginasTiendaController::limpiarCache();
     }
 
     // errorInfo[2] trae solo el mensaje de PG (getMessage() incluye el SQL con el payload).

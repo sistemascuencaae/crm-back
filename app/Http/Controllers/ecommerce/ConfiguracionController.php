@@ -11,7 +11,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 
-// Configuración de la tienda (ecommerce.configuraciones_tienda, una sola fila): el número de WhatsApp, a dónde lleva
+// Configuración de la tienda (ecommerce.configuraciones_tienda, una sola fila): el número de WhatsApp, los documentos que
+// se aceptan en el checkout y el registro (términos y política de datos; database/sql/aceptacion_documentos.sql), a dónde lleva
 // "Más información" del aviso de cookies. Ver, guardar y auditoría. La publicidad y el video de inicio tienen su propia
 // pantalla (VentanasEmergentesController y VideosInicioController); las cintas del detalle del producto, la suya
 // (paginaWeb/ProductoDetalleController).
@@ -33,12 +34,16 @@ class ConfiguracionController extends Controller
     private const MENSAJES_FORMULARIO = [
         'cfg_whatsapp_numero.max' => 'El número de WhatsApp es demasiado largo.',
         'cfg_cookies_destino.array' => 'El enlace de "Más información" no es válido: elíjalo de la lista.',
+        'cfg_terminos_destino.array' => 'El documento de términos y condiciones no es válido: elíjalo de la lista.',
+        'cfg_politica_destino.array' => 'El documento de la política de datos no es válido: elíjalo de la lista.',
     ];
 
     // Lo único que se acepta del formulario.
     private const CAMPOS_PAYLOAD = [
         'cfg_whatsapp_numero',
         'cfg_cookies_destino',
+        'cfg_terminos_destino',
+        'cfg_politica_destino',
         ...self::CAMPOS_TEXTO,
     ];
 
@@ -47,6 +52,7 @@ class ConfiguracionController extends Controller
     private const CAMPOS_TEXTO = [
         'cfg_cookies_titulo',
         'cfg_cookies_texto',
+        'cfg_aceptacion_texto',
     ];
 
     public function __construct()
@@ -75,7 +81,8 @@ class ConfiguracionController extends Controller
         $reglas = [
             'cfg_whatsapp_numero' => 'nullable|string|max:30',
             'cfg_cookies_destino' => 'nullable|array',
-        ];
+            'cfg_terminos_destino' => 'nullable|array',
+            'cfg_politica_destino' => 'nullable|array',        ];
         foreach (self::CAMPOS_TEXTO as $campo) {
             $reglas[$campo] = 'sometimes|nullable|string|max:1000';
         }
@@ -91,6 +98,28 @@ class ConfiguracionController extends Controller
             return response()->json(RespuestaApi::returnResultado('success', 'Configuración guardada con éxito', $this->configuracion()));
         } catch (QueryException $e) {
             return $this->errorTraducido($e, 'Error al guardar la configuración');
+        }
+    }
+
+    // POST ecommerce/validarWhatsappConfiguracionTienda {numero}   Sin guardar: el número como lo guardaría la base
+    // (ecommerce.fn_configuracion_whatsapp_normalizar) → {numero} (null = vacío); si no sirve, el mensaje del error.
+    // Lo usan el aviso debajo del campo y "Probar".
+    public function validarWhatsapp(Request $request)
+    {
+        $numero = $request->input('numero');
+        if (!is_null($numero) && !is_string($numero) && !is_int($numero)) {
+            return response()->json(RespuestaApi::returnResultado('error', self::MENSAJES_ERROR['CONFIG_WHATSAPP_INVALIDO'], null));
+        }
+        if (mb_strlen((string) $numero) > 30) {
+            return response()->json(RespuestaApi::returnResultado('error', self::MENSAJES_FORMULARIO['cfg_whatsapp_numero.max'], null));
+        }
+
+        try {
+            $fila = DB::selectOne('SELECT ecommerce.fn_configuracion_whatsapp_normalizar(?) AS n', [(string) $numero]);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Número válido', ['numero' => $fila->n]));
+        } catch (QueryException $e) {
+            return $this->errorTraducido($e, 'No se pudo revisar el número');
         }
     }
 
@@ -125,6 +154,8 @@ class ConfiguracionController extends Controller
     {
         $c = DB::selectOne('SELECT * FROM ecommerce.fn_configuracion_tienda_ver()') ?? (object) [];
         $c->cfg_cookies_destino = isset($c->cfg_cookies_destino) ? json_decode($c->cfg_cookies_destino) : null;
+        $c->cfg_terminos_destino = isset($c->cfg_terminos_destino) ? json_decode($c->cfg_terminos_destino) : null;
+        $c->cfg_politica_destino = isset($c->cfg_politica_destino) ? json_decode($c->cfg_politica_destino) : null;
 
         return $c;
     }
@@ -140,6 +171,16 @@ class ConfiguracionController extends Controller
         }
         if (preg_match('/CONFIG_TEXTO_LARGO:([^\r\n:]+):(\d+)/u', $texto, $m)) {
             return response()->json(RespuestaApi::returnResultado('error', trim($m[1]) . ': hasta ' . $m[2] . ' caracteres.', null));
+        }
+
+        // Documentos que se aceptan (checkout y registro): el código trae cuál es. DESTINO_INVALIDO:terminos...
+        if (preg_match('/(DESTINO_INVALIDO|DESTINO_NO_EXISTE|CONFIG_DOCUMENTO_NO_DISPONIBLE):(terminos|politica)/', $texto, $m)) {
+            $nombre = $m[2] === 'terminos' ? 'términos y condiciones' : 'la política de datos';
+            $mensaje = $m[1] === 'DESTINO_INVALIDO'
+                ? "El documento de {$nombre} no es válido: elija un documento de la lista."
+                : "El documento de {$nombre} ya no existe, está inactivo o en la papelera: elija otro o actívelo primero.";
+
+            return response()->json(RespuestaApi::returnResultado('error', $mensaje, null));
         }
 
         foreach (self::MENSAJES_ERROR as $codigo => $mensaje) {

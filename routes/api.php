@@ -209,6 +209,7 @@ use App\Http\Controllers\inventarios\TipoProductoController;
 use App\Http\Controllers\inventarios\MarcaController;
 use App\Http\Controllers\inventarios\ProveedorController;
 use App\Http\Controllers\dropshipping\ProductoProveedorController;
+use App\Http\Controllers\multinivel\ClientesMultinivelController;
 use App\Http\Controllers\inventarios\ProveedorProductoController;
 use App\Http\Controllers\ecommerce\HeaderController;
 use App\Http\Controllers\ecommerce\FooterController;
@@ -360,20 +361,40 @@ Route::prefix('public/pagina-web/carrito')->middleware('throttle:120,1,carrito')
         Route::get('/', [CarritoTiendaController::class, 'ver']);
         Route::delete('/', [CarritoTiendaController::class, 'vaciar']);
         Route::post('lineas', [CarritoTiendaController::class, 'agregar']);
-        Route::put('lineas/{proId}', [CarritoTiendaController::class, 'cambiarCantidad'])->whereNumber('proId');
-        Route::delete('lineas/{proId}', [CarritoTiendaController::class, 'quitar'])->whereNumber('proId');
+        Route::put('lineas/{linea}', [CarritoTiendaController::class, 'cambiarCantidad'])->whereNumber('linea');
+        Route::delete('lineas/{linea}', [CarritoTiendaController::class, 'quitar'])->whereNumber('linea');
+        // Venta asistida: código de vendedor, compartir (el mismo carrito con un enlace; cabecera X-Carrito-Compartido),
+        // abrir el enlace y nuevo carrito
+        Route::put('vendedor', [CarritoTiendaController::class, 'ponerVendedor'])->middleware('throttle:20,1,carrito-vendedor');
+        Route::delete('vendedor', [CarritoTiendaController::class, 'quitarVendedor']);
+        Route::post('compartir', [CarritoTiendaController::class, 'compartir']);
+        Route::post('compartido/{clave}', [CarritoTiendaController::class, 'abrirCompartido'])
+            ->where('clave', '[A-Za-z0-9]{48}')->middleware('throttle:30,1,carrito-compartido');
+        Route::post('nuevo', [CarritoTiendaController::class, 'nuevo']);
+        Route::post('dejar', [CarritoTiendaController::class, 'dejar']);
     });
     Route::post('unir', [CarritoTiendaController::class, 'unir'])->middleware('cliente.sesion');
 });
 
-// PÁGINA WEB (tienda): checkout y pedidos del cliente (siempre con sesión). El pago es simulado mientras no hay pasarela
-// (solo con TIENDA_PAGO_SIMULADO=true en el .env; nunca en producción).
-Route::prefix('public/pagina-web/pedidos')->middleware(['cliente.sesion', 'throttle:60,1,pedidos'])->group(function () {
-    Route::get('checkout', [PedidosTiendaController::class, 'checkout']);
-    Route::get('/', [PedidosTiendaController::class, 'listar']);
-    Route::post('/', [PedidosTiendaController::class, 'crear'])->middleware('throttle:10,1,pedidos-crear');
-    Route::get('{id}', [PedidosTiendaController::class, 'ver'])->whereNumber('id');
-    Route::post('{id}/pago-simulado', [PedidosTiendaController::class, 'pagoSimulado'])->whereNumber('id')->middleware('throttle:10,1,pedidos-pago');
+// PÁGINA WEB (tienda): checkout y pedidos. Comprar se puede con sesión (Bearer) o sin cuenta (el carrito de invitado,
+// cabecera X-Carrito); el pedido hecho sin cuenta se ve con su enlace privado (invitado/{acceso}). "Mis pedidos" exige
+// sesión. El pago es simulado mientras no hay pasarela (solo con TIENDA_PAGO_SIMULADO=true en el .env; nunca en producción).
+Route::prefix('public/pagina-web/pedidos')->middleware('throttle:60,1,pedidos')->group(function () {
+    Route::middleware('cliente.sesion:opcional')->group(function () {
+        Route::get('checkout', [PedidosTiendaController::class, 'checkout']);
+        Route::get('ubicaciones', [PedidosTiendaController::class, 'ubicaciones']);
+        Route::post('validar-personales', [PedidosTiendaController::class, 'validarPersonales'])->middleware('throttle:30,1,pedidos-validar');
+        Route::post('/', [PedidosTiendaController::class, 'crear'])->middleware('throttle:10,1,pedidos-crear');
+        Route::post('{id}/pago-simulado', [PedidosTiendaController::class, 'pagoSimulado'])->whereNumber('id')->middleware('throttle:10,1,pedidos-pago');
+    });
+    Route::middleware('cliente.sesion')->group(function () {
+        Route::get('/', [PedidosTiendaController::class, 'listar']);
+        Route::get('{id}', [PedidosTiendaController::class, 'ver'])->whereNumber('id');
+        Route::get('envios/{penId}/rastreo', [PedidosTiendaController::class, 'rastreo'])->whereNumber('penId')->middleware('throttle:20,1,pedidos-rastreo');
+    });
+    Route::get('invitado/{acceso}', [PedidosTiendaController::class, 'verInvitado'])->where('acceso', '[A-Za-z0-9]{48}')->middleware('throttle:30,1,pedidos-invitado');
+    Route::get('invitado/{acceso}/envios/{penId}/rastreo', [PedidosTiendaController::class, 'rastreoInvitado'])
+        ->where('acceso', '[A-Za-z0-9]{48}')->whereNumber('penId')->middleware('throttle:20,1,pedidos-rastreo');
 });
 Route::get('public/pagina-web/imagenes/{nombre}', [ArchivosTiendaController::class, 'verImagen'])
     ->where('nombre', '[A-Za-z0-9]+\.(jpg|jpeg|png|webp)');
@@ -2334,6 +2355,7 @@ Route::group(["prefix" => "inventarios", 'middleware' => ['jwt.auth', 'usuario.a
     Route::get('/auditoriaTipoProducto', [TipoProductoController::class, 'auditoriaTipoProducto']);
     // Marcas: reemplaza a la pantalla de Dynamo.
     Route::get('/arbolMarca', [MarcaController::class, 'arbolMarca']);
+    Route::get('/listarMarca', [MarcaController::class, 'listarMarca']);
     Route::get('/buscarMarca/{marId}', [MarcaController::class, 'buscarMarca'])->whereNumber('marId');
     Route::post('/crearMarca', [MarcaController::class, 'crearMarca']);
     Route::post('/editarMarca/{marId}', [MarcaController::class, 'editarMarca'])->whereNumber('marId');
@@ -2362,6 +2384,11 @@ Route::group(["prefix" => "inventarios", 'middleware' => ['jwt.auth', 'usuario.a
     Route::post('/aprobarProductoProveedor/{id}', [ProveedorProductoController::class, 'aprobarProducto'])->whereNumber('id');
 });
 
+// MULTINIVEL: listado de clientes de los corredores, solo lectura.
+Route::group(["prefix" => "multinivel", 'middleware' => ['jwt.auth', 'usuario.activo', 'verificar.version']], function () {
+    Route::get('/clientes', [ClientesMultinivelController::class, 'clientes']);
+});
+
 // DROPSHIPPING: pantallas de los proveedores. El proveedor sale del usuario de la sesión (la base lo decide).
 Route::group(["prefix" => "dropshipping", 'middleware' => ['jwt.auth', 'usuario.activo', 'verificar.version']], function () {
     Route::get('/contexto', [ProductoProveedorController::class, 'contexto']);
@@ -2375,6 +2402,8 @@ Route::group(["prefix" => "dropshipping", 'middleware' => ['jwt.auth', 'usuario.
     Route::post('/eliminarProducto/{id}', [ProductoProveedorController::class, 'eliminarProducto'])->whereNumber('id');
     Route::post('/cargaMasiva', [ProductoProveedorController::class, 'cargaMasiva']);
     Route::get('/plantillaCargaMasiva', [ProductoProveedorController::class, 'plantillaCargaMasiva']);
+    Route::post('/cargaCostos', [ProductoProveedorController::class, 'cargaCostos']);
+    Route::get('/plantillaCargaCostos', [ProductoProveedorController::class, 'plantillaCargaCostos']);
     Route::get('/auditoria', [ProductoProveedorController::class, 'auditoria']);
     // Inventarios > Productos, pestaña Proveedores (solo usuarios internos; la base lo revisa).
     Route::get('/proveedoresProducto/{id}', [ProductoProveedorController::class, 'proveedoresProducto'])->whereNumber('id');
@@ -2382,6 +2411,8 @@ Route::group(["prefix" => "dropshipping", 'middleware' => ['jwt.auth', 'usuario.
     Route::get('/imagenes', [ProductoProveedorController::class, 'imagenes']);
     Route::post('/subirImagen', [ProductoProveedorController::class, 'subirImagen']);
     Route::post('/quitarImagen/{id}', [ProductoProveedorController::class, 'quitarImagen'])->whereNumber('id');
+    Route::post('/ordenarImagenes', [ProductoProveedorController::class, 'ordenarImagenes']);
+    Route::post('/reemplazarImagen/{id}', [ProductoProveedorController::class, 'reemplazarImagen'])->whereNumber('id');
     // La ficha del proveedor para su producto (pendiente hasta que la aprueben).
     Route::get('/ficha', [ProductoProveedorController::class, 'ficha']);
     Route::post('/guardarFicha', [ProductoProveedorController::class, 'guardarFicha']);
@@ -2521,14 +2552,18 @@ Route::group(["prefix" => "ecommerce", 'middleware' => ['jwt.auth', 'usuario.act
     Route::post('/desbloquearClienteWeb/{id}', [ClientesWebController::class, 'desbloquear'])->whereNumber('id');
     Route::get('/clienteWebAuditoria', [ClientesWebController::class, 'auditoria']);
 
-    // Pedidos de la tienda: preparar, despachar (transportista + guía), entregar y anular
+    // Pedidos de la tienda: ver, rechazar el pedido completo y, por envío (uno por remitente): aceptar, despachar
+    // (transportista + guía) y cambiar el remitente. Entregado lo marca solo el rastreo de la transportista
     Route::get('/listPedidos', [PedidoController::class, 'listar']);
     Route::get('/catalogosPedidos', [PedidoController::class, 'catalogos']);
     Route::get('/getPedido/{id}', [PedidoController::class, 'buscar'])->whereNumber('id');
-    Route::post('/prepararPedido/{id}', [PedidoController::class, 'preparar'])->whereNumber('id');
-    Route::post('/despacharPedido/{id}', [PedidoController::class, 'despachar'])->whereNumber('id');
-    Route::post('/entregarPedido/{id}', [PedidoController::class, 'entregar'])->whereNumber('id');
-    Route::post('/anularPedido/{id}', [PedidoController::class, 'anular'])->whereNumber('id');
+    // "Actualizar seguimiento": los envíos en camino y la consulta de cada uno a la transportista
+    Route::get('/enviosEnCaminoPedidos', [PedidoController::class, 'enviosEnCamino']);
+    Route::post('/consultarSeguimientoEnvio/{id}', [PedidoController::class, 'consultarSeguimientoEnvio'])->whereNumber('id');
+    Route::get('/enviosEnCaminoPedidos', [PedidoController::class, 'enviosEnCamino']);
+    Route::post('/consultarSeguimientoEnvio/{id}', [PedidoController::class, 'consultarSeguimientoEnvio'])->whereNumber('id');
+    Route::post('/aceptarEnvioPedido/{id}', [PedidoController::class, 'aceptarEnvio'])->whereNumber('id');
+    Route::post('/despacharEnvioPedido/{id}', [PedidoController::class, 'despacharEnvio'])->whereNumber('id');
     Route::get('/pedidoAuditoria', [PedidoController::class, 'auditoria']);
 
     // Decoraciones de temporada del inicio de la tienda (nieve, confeti, corazones)
@@ -2592,6 +2627,7 @@ Route::group(["prefix" => "ecommerce", 'middleware' => ['jwt.auth', 'usuario.act
     // Configuración de la tienda (una sola fila): número de WhatsApp y enlace del aviso de cookies
     Route::get('/configuracionTienda', [ConfiguracionController::class, 'ver']);
     Route::post('/editarConfiguracionTienda', [ConfiguracionController::class, 'editar']);
+    Route::post('/validarWhatsappConfiguracionTienda', [ConfiguracionController::class, 'validarWhatsapp']);
     Route::get('/configuracionTiendaAuditoria', [ConfiguracionController::class, 'auditoria']);
 
     // Detalle del producto: diseños de la columna derecha (uno predeterminado y los demás por vigencia), sus 6 bloques
