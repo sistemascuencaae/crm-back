@@ -154,15 +154,6 @@ class ProductoController extends Controller
                     $stock[(int) $s->pro_id] = $s->stock_actual;
                 }
             }
-            // Stock vendible: el que usa la tienda (ecommerce.v_productos_web: solo las bodegas que venden, sin saldos,
-            // servicio técnico, consignación...). null = el producto no puede salir en la tienda (inactivo, sin "En la
-            // web", servicio, categoría que no es de tercer nivel...).
-            $vendible = [];
-            if ($ids) {
-                foreach (DB::select('SELECT v.pro_id, v.stock FROM ecommerce.v_productos_web v WHERE v.pro_id = ANY (?::integer[])', ['{' . implode(',', $ids) . '}']) as $s) {
-                    $vendible[(int) $s->pro_id] = $s->stock;
-                }
-            }
             // Contenido de la tienda (como Ecommerce > Contenido de productos): si sale hoy, fotos, ficha, descripción
             // completa, 360° y lo que le falta (ecommerce.fn_contenido_producto_estado_lista).
             $contenido = [];
@@ -173,7 +164,6 @@ class ProductoController extends Controller
             }
             foreach ($registros as $r) {
                 $r->stock_actual = $stock[(int) $r->pro_id] ?? 0;
-                $r->stock_vendible = array_key_exists((int) $r->pro_id, $vendible) ? max((float) $vendible[(int) $r->pro_id], 0) : null;
                 foreach ((array) ($contenido[(int) $r->pro_id] ?? []) as $campo => $valor) {
                     if ($campo !== 'pro_id') {
                         $r->$campo = $valor;

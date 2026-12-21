@@ -601,7 +601,7 @@ class SeccionesController extends Controller
      */
     private function tarjeta(object $f): array
     {
-        return [
+        $tarjeta = [
             'pro_id'          => (int) $f->pro_id,
             'codigo'          => $f->pro_codigo,
             'nombre'          => $f->pro_nombre,
@@ -620,6 +620,12 @@ class SeccionesController extends Controller
             // REF que ve el cliente: pro_id, o pro_id-cli_id si lo envía un proveedor (ecommerce.fn_producto_tienda_referencia)
             'referencia'      => $f->referencia ?? null,
         ];
+        // Tarjeta de una oferta ("Mostrar todas las ofertas"): quién la envía (null = nosotros), como en la tienda
+        if (!empty($f->es_oferta)) {
+            $tarjeta['cli_id'] = isset($f->cli_id) ? (int) $f->cli_id : null;
+        }
+
+        return $tarjeta;
     }
 
     /**
