@@ -33,6 +33,10 @@ class Precalifica extends Model
         'aplica_credito',
         // 18-dic: APROBADO, RECHAZADO o SIN EVALUACION (GaranCheck no respondió); sus motivos, en PrecalificaMotivoRechazo
         'resultado',
+        // 18-dic: el Identificador del cliente al precalificar: profesión, discapacidad y TC válida (validacionTC de GaranCheck)
+        'profesion',
+        'discapacidad',
+        'tc_valida',
         'es_vigente',
     ];
 }

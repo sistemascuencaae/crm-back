@@ -5,6 +5,7 @@ namespace App\Http\Controllers\crm;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\crm\Funciones;
 use App\Http\Resources\RespuestaApi;
+use App\Models\crm\RequerimientoCaso;
 use Exception;
 use Illuminate\Support\Facades\DB;
 
@@ -73,6 +74,7 @@ class BitacoraController extends Controller
                         $oldValues['estadodos']['tablero'] = $tableros[$oldValues['estadodos']['tab_id']];
                         $registro->old_values = json_encode($oldValues);
                     }
+                    $registro->old_values = $this->soloProductosElegidos($oldValues, $registro->old_values);
                 }
 
                 // Procesar new_values
@@ -82,6 +84,7 @@ class BitacoraController extends Controller
                         $newValues['estadodos']['tablero'] = $tableros[$newValues['estadodos']['tab_id']];
                         $registro->new_values = json_encode($newValues);
                     }
+                    $registro->new_values = $this->soloProductosElegidos($newValues, $registro->new_values);
                 }
             }
 
@@ -93,5 +96,16 @@ class BitacoraController extends Controller
 
             return response()->json(RespuestaApi::returnResultado('error', 'Error', $e));
         }
+    }
+
+    // 18-dic: los registros viejos de «productos» llevan el catálogo entero; a la pantalla van solo los que se eligieron.
+    private function soloProductosElegidos($valores, string $original): string
+    {
+        if (!is_array($valores) || ($valores['tipo_campo'] ?? null) !== 'productos' || empty($valores['valor_multiple'])) {
+            return $original;
+        }
+        $valores['valor_multiple'] = RequerimientoCaso::productosElegidos($valores);
+
+        return json_encode($valores);
     }
 }

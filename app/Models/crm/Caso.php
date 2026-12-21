@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Models\crm\Entidad;
 use App\Models\crm\AVResumenCaso;
 use App\Models\Formulario\FormValor;
+use App\Models\ventas\cotizador\Precalifica;
 use App\Models\views\ProductoClienteView;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -105,6 +106,10 @@ class Caso extends Model
     protected $appends = [
         'perfil_cliente',
         'comportamiento_cliente',
+        // 18-dic: APROBADO / RECHAZADO de cada línea de la precalifica (ELECTRO, MOTO), para la tarjeta del Kanban
+        'resultados_precalifica',
+        // 18-dic: la última respuesta que recibió el caso, para la tarjeta y la ventana del caso
+        'ultima_respuesta',
     ];
 
     private ?array $perfilComportamiento = null;
@@ -117,6 +122,16 @@ class Caso extends Model
     public function getComportamientoClienteAttribute(): ?string
     {
         return $this->perfilComportamiento['comportamiento_cliente'] ?? null;
+    }
+
+    public function getResultadosPrecalificaAttribute(): ?array
+    {
+        return $this->perfilComportamiento['resultados_precalifica'] ?? null;
+    }
+
+    public function getUltimaRespuestaAttribute(): ?object
+    {
+        return $this->perfilComportamiento['ultima_respuesta'] ?? null;
     }
 
     // Una sola consulta para todos los casos (los mismos lectores de requerimientos que usa el cotizador)
@@ -132,11 +147,23 @@ class Caso extends Model
             ['{' . $casos->pluck('id')->map(fn ($id) => (int) $id)->implode(',') . '}']
         ))->keyBy('caso_id');
 
+        // 18-dic: la precalifica vigente de cada caso; los casos sin resultado guardado no traen nada
+        $resultados = Precalifica::whereIn('caso_id', $casos->pluck('id'))
+            ->where('es_vigente', true)
+            ->whereNotNull('resultado')
+            ->orderBy('id')
+            ->get(['caso_id', 'linea', 'resultado'])
+            ->groupBy('caso_id');
+        $respuestas = EstadosFormulasRespuestas::ultimasVigentes($casos->pluck('id')->all());
+
         foreach ($casos as $caso) {
             $fila = $filas->get($caso->id);
+            $lineas = $resultados->get($caso->id);
             $caso->perfilComportamiento = [
                 'perfil_cliente' => $fila->perfil_cliente ?? null,
                 'comportamiento_cliente' => $fila->comportamiento_cliente ?? null,
+                'resultados_precalifica' => $lineas ? $lineas->map->only(['linea', 'resultado'])->values()->all() : null,
+                'ultima_respuesta' => $respuestas->get($caso->id),
             ];
         }
     }

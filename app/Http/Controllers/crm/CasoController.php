@@ -12,6 +12,7 @@ use App\Http\Controllers\ventas\cotizador\PrecalificaController;
 use App\Http\Resources\crm\Funciones;
 use App\Http\Resources\RespuestaApi;
 use App\Models\configuracion\Agencia;
+use App\Models\configuracion\TipoCasoTablero;
 use App\Models\crm\Audits;
 use App\Models\crm\Caso;
 use App\Models\crm\ClienteCrm;
@@ -645,6 +646,16 @@ class CasoController extends Controller
                 $log->logError(CasoController::class, 'No se pudo emitir el evento del bloqueo del caso #' . $casoId, $e);
             }
 
+            // 18-dic: al abrir el caso desde el Kanban o la Lista, los tiempos se calculan aquí (antes, otra petición de la ventana).
+            // Si falla queda en el log: el caso ya está bloqueado y se abre igual.
+            if ($request->boolean('calcularTiempos')) {
+                try {
+                    $this->editCalcularTiemposCaso($casoId);
+                } catch (\Throwable $e) {
+                    $log->logError(CasoController::class, 'No se pudieron calcular los tiempos al abrir el caso #' . $casoId, $e);
+                }
+            }
+
             return response()->json(RespuestaApi::returnResultado('success', 'El caso se actualizó con éxito', $data));
         } catch (\Throwable $e) {
             DB::rollBack();
@@ -1172,6 +1183,8 @@ class CasoController extends Controller
             return response()->json(RespuestaApi::returnResultado('success', 'Perfil y comportamiento del caso', [
                 'perfil_cliente' => $caso->perfil_cliente,
                 'comportamiento_cliente' => $caso->comportamiento_cliente,
+                // 18-dic: la franja encima de los comentarios
+                'ultima_respuesta' => $caso->ultima_respuesta,
             ]));
         } catch (Exception $e) {
             $log->logError(CasoController::class, 'Error al leer el perfil y el comportamiento del caso #' . $casoId, $e);
@@ -2959,10 +2972,17 @@ class CasoController extends Controller
         return response()->json(RespuestaApi::returnResultado('success', 'Se guardó con éxito', $casoCreado));
     }
 
-    public function getEstadoActualCaso($caso_id)
+    public function getEstadoActualCaso(Request $request, $caso_id)
     {
         try {
             $data = Caso::where('id', $caso_id)->with('estadodos.tablero')->first();
+
+            // 18-dic: el botón Acciones manda el tablero, el tipo, la fase y el estado con que se abrió el caso: van sus respuestas.
+            if ($data && $request->filled('tableroId')) {
+                $tipoTablero = TipoCasoTablero::conRespuestas((int) $request->input('tableroId'), (int) $request->input('tipoCasoId'),
+                    (int) $request->input('faseId'), (int) $request->input('estadoId'))->first();
+                $data->setAttribute('respuestas', optional($tipoTablero)->estado_formula);
+            }
 
             return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
         } catch (Exception $e) {

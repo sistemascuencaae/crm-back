@@ -45,19 +45,8 @@ class EstadosFormulasController extends Controller
             // $respuestas = EstadosFormulas::where('tab_id', $id)->with('estado_actual', 'fase_actual', 'respuesta_caso', 'estado_proximo', 'tablero_proximo', 'fase_proxima','tipoCaso')->get();
 
             // nuevo cambio
-            $respuestas = TipoCasoTablero::where('tipo_caso_id', $tipo_caso_id)->where('tab_id', $tab_id)
-                ->with(
-                    'estado_formula.estado_actual',
-                    'estado_formula.fase_actual',
-                    'estado_formula.respuesta_caso',
-                    'estado_formula.estado_proximo',
-                    'estado_formula.tablero_proximo',
-                    'estado_formula.fase_proxima',
-                    'estado_formula.tipoCaso',
-                    // 10-dic: lo que pide cada fórmula al responder (el modal del caso lo pregunta).
-                    'estado_formula.datos_respuesta'
-                )
-                ->get();
+            // 18-dic: la consulta pasó a TipoCasoTablero::conRespuestas (la usa también getEstadoActualCaso).
+            $respuestas = TipoCasoTablero::conRespuestas($tab_id, $tipo_caso_id);
 
             $log->logInfo(EstadosFormulasController::class, 'Se listo con exito los estados del tablero con el ID: ' . $tab_id);
 

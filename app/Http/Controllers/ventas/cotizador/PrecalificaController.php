@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers\ventas\cotizador;
 
+use App\Events\TableroEvent;
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\crm\CasoController;
 use App\Http\Resources\crm\Funciones;
 use App\Http\Resources\RespuestaApi;
 use App\Http\Traits\AuditoriaForenseTrait;
@@ -82,6 +84,15 @@ class PrecalificaController extends Controller
             $datos = $this->datosPestana($casoId);
         } catch (Throwable $e) {
             $datos = null;
+        }
+
+        // 18-dic: la tarjeta del tablero muestra el resultado: se avisa a todos, igual que al calificar
+        if ($estado === 'OK') {
+            try {
+                broadcast(new TableroEvent(app(CasoController::class)->getCaso($casoId)));
+            } catch (Throwable $e) {
+                (new Funciones())->logError(PrecalificaController::class, 'No se pudo avisar al tablero la precalifica del caso #' . $casoId, $e);
+            }
         }
 
         return response()->json(RespuestaApi::returnResultado($estado === 'OK' ? 'success' : 'error', $mensaje, $datos));
