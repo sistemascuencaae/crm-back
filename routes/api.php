@@ -2311,6 +2311,7 @@ Route::group(["prefix" => "inventarios", 'middleware' => ['jwt.auth', 'usuario.a
     Route::get('/auditoriaTipoProducto', [TipoProductoController::class, 'auditoriaTipoProducto']);
     // Marcas: reemplaza a la pantalla de Dynamo.
     Route::get('/arbolMarca', [MarcaController::class, 'arbolMarca']);
+    Route::get('/listarMarca', [MarcaController::class, 'listarMarca']);
     Route::get('/buscarMarca/{marId}', [MarcaController::class, 'buscarMarca'])->whereNumber('marId');
     Route::post('/crearMarca', [MarcaController::class, 'crearMarca']);
     Route::post('/editarMarca/{marId}', [MarcaController::class, 'editarMarca'])->whereNumber('marId');

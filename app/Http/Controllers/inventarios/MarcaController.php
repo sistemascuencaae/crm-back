@@ -86,6 +86,30 @@ class MarcaController extends Controller
         }
     }
 
+    // Grilla de la derecha: submarcas de una marca (sin mar_reporta: las de primer nivel), paginadas como Clientes.
+    // GET ?pagina=&tamanio=&busqueda=&mar_reporta=
+    public function listarMarca(Request $request)
+    {
+        try {
+            $pagina = max((int) $request->query('pagina', 1), 1);
+            $tamanio = min(max((int) $request->query('tamanio', 10), 1), 100);
+            $busqueda = trim((string) $request->query('busqueda', ''));
+            $marReporta = (int) $request->query('mar_reporta', 0);
+
+            $registros = DB::select('SELECT * FROM inventarios.fn_marca_listar_paginacion(?, ?, ?, ?)', [$pagina, $tamanio, $busqueda, $marReporta > 0 ? $marReporta : null]);
+            $total = $registros[0]->total_registros ?? 0;
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Marcas cargadas con éxito', [
+                'registros' => $registros,
+                'total' => (int) $total,
+                'pagina' => $pagina,
+                'tamanio' => $tamanio,
+            ]));
+        } catch (\Throwable $th) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron cargar las marcas', $th->getMessage()));
+        }
+    }
+
     public function buscarMarca($marId)
     {
         try {
