@@ -800,6 +800,11 @@ class ConsultasController extends Controller
                 'proveedor_nombre' => $proveedor ? $proveedor->nombreVisible() : 'Sin calificador',
                 'motivo' => $cuerpo['message'],
                 'codigo_respuesta' => $this->codigoRespuesta,
+                // 11-dic: Nuevo Caso al consultar (sin modal): el aviso de proveedor caído, con su nombre y el Cód.
+                'mensaje_proveedor' => $cuerpo['message'] === self::MSG_PROVEEDOR_EXTERNO && $proveedor
+                    ? 'No se pudo consultar a ' . $proveedor->nombreVisible() . ' en este momento.'
+                        . ($this->codigoRespuesta !== null ? ' Cód. ' . $this->codigoRespuesta : '')
+                    : null,
             ];
         }
 

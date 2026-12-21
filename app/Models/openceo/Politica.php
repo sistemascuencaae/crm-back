@@ -34,6 +34,7 @@ class Politica extends Model
         "pol_pordefecto",
         "pol_diasgracia",
         "pol_cuotasgratis",
+        "pol_pagos_recs",
         "pol_agrupador",
         "por_porcentaje_comision",
     ];

@@ -18,6 +18,13 @@ use App\Models\Access;
 class ProfileController extends Controller
 {
     use FormatResponseTrait;
+
+    // 13-dic: códigos de crm.fn_profiles_a_cargo_reemplazar (Perfiles › Inicio) → mensaje para el usuario.
+    private const MENSAJES_ERROR = [
+        'PERFIL_A_CARGO_CICLO' => 'Uno de los perfiles a cargo ya está por encima de este perfil en la cadena.',
+        'PERFIL_A_CARGO_MISMO' => 'Un perfil no puede estar a cargo de sí mismo.',
+        'PERFIL_A_CARGO_NO_EXISTE' => 'Uno de los perfiles a cargo no existe.',
+    ];
     //  public function __construct() {
     //       $this->middleware('auth:api');
     // }
@@ -171,6 +178,7 @@ class ProfileController extends Controller
                     }
 
                     $this->guardarTiposCasoPerfil($request, $profile->id);
+                    $this->guardarPerfilesACargo($request, $profile->id);
                     $this->registrarAuditoriaPerfil($request, $profile->id, 'INSERT', null);
 
                     $exitoso = Profile::orderBy('id', 'asc')->get();
@@ -194,6 +202,11 @@ class ProfileController extends Controller
                 return response()->json(RespuestaApi::returnResultado('success', 'Se guardó con éxito', $exitoso));
             }
         } catch (Exception $e) {
+            // 13-dic: si lo frenó la función de perfiles a cargo, su mensaje.
+            $mensaje = $this->mensajeError($e);
+            if ($mensaje !== null) {
+                return response()->json(RespuestaApi::returnResultado('error', $mensaje, ''));
+            }
             return response()->json(RespuestaApi::returnResultado('error', 'Error', $e->getMessage()));
         }
     }
@@ -236,6 +249,7 @@ class ProfileController extends Controller
                         'rutaje' => 0,
                         'canal_cliente' => 0,
                         'ver_costos' => 0,
+                        'inicio' => 0,
                         'created_at' => null,
                         'updated_at' => null,
                         'menu' => $menuData // Agregar el objeto Menu relacionado
@@ -290,6 +304,7 @@ class ProfileController extends Controller
                     }
 
                     $this->guardarTiposCasoPerfil($request, $perfil->id);
+                    $this->guardarPerfilesACargo($request, $perfil->id);
                     $this->registrarAuditoriaPerfil($request, $perfil->id, 'UPDATE', $fotoAntes);
 
                     $exitoso = Profile::orderBy('id', 'asc')->get();
@@ -314,6 +329,11 @@ class ProfileController extends Controller
             }
 
         } catch (Exception $e) {
+            // 13-dic: si lo frenó la función de perfiles a cargo, su mensaje.
+            $mensaje = $this->mensajeError($e);
+            if ($mensaje !== null) {
+                return response()->json(RespuestaApi::returnResultado('error', $mensaje, ''));
+            }
             return response()->json(RespuestaApi::returnResultado('error', 'Error', $e->getMessage()));
         }
     }
@@ -377,6 +397,7 @@ class ProfileController extends Controller
 
                     // El request trae el id del perfil de origen: la auditoría anota de cuál salió.
                     $this->guardarTiposCasoPerfil($request, $profile->id);
+                    $this->guardarPerfilesACargo($request, $profile->id);
                     $this->registrarAuditoriaPerfil($request, $profile->id, 'INSERT', null, (int) $request->input('id') ?: null);
 
                     $exitoso = Profile::orderBy('id', 'asc')->get();
@@ -401,6 +422,11 @@ class ProfileController extends Controller
             }
 
         } catch (Exception $e) {
+            // 13-dic: si lo frenó la función de perfiles a cargo, su mensaje.
+            $mensaje = $this->mensajeError($e);
+            if ($mensaje !== null) {
+                return response()->json(RespuestaApi::returnResultado('error', $mensaje, ''));
+            }
             return response()->json(RespuestaApi::returnResultado('error', 'Error', $e));
         }
     }
@@ -440,6 +466,123 @@ class ProfileController extends Controller
             return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $tipos));
         } catch (\Throwable $th) {
             return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron listar los tipos de caso', $th->getMessage()));
+        }
+    }
+
+    // 13-dic: Perfiles › Inicio: los perfiles que puede tener a cargo (con su marca), los que harían un círculo y de quién
+    // está a cargo (crm.fn_profiles_a_cargo_listar). Perfil 0 = Nuevo.
+    // Version 1.0
+    public function perfilesACargo($profile_id)
+    {
+        try {
+            $id = (int) $profile_id;
+            $fila = DB::selectOne('SELECT crm.fn_profiles_a_cargo_listar(?::integer) AS datos', [$id > 0 ? $id : null]);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', json_decode($fila->datos)));
+        } catch (\Throwable $th) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron listar los perfiles a cargo', $th->getMessage()));
+        }
+    }
+
+    // 13-dic: Configuración › Jerarquía de perfiles: los perfiles activos con sus personas, a quiénes tienen a cargo y si ven
+    // el Inicio de los de abajo (crm.fn_profiles_a_cargo_arbol_listar).
+    // Version 1.0
+    public function jerarquia()
+    {
+        try {
+            if (!$this->tienePermisoJerarquia('ejecutar')) {
+                return response()->json(RespuestaApi::returnResultado('error', 'No tiene permiso para ver la jerarquía de perfiles.', null));
+            }
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $this->arbolJerarquia()));
+        } catch (\Throwable $th) {
+            (new Funciones())->logError(ProfileController::class, 'Error al listar la jerarquía de perfiles', $th);
+
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo cargar la jerarquía de perfiles.', null));
+        }
+    }
+
+    // 13-dic: Jerarquía de perfiles: un perfil (jefes, quiénes lo pueden ver y sus personas) y en candidatos los perfiles que
+    // puede tener a cargo con su marca, así la pantalla hace una sola petición por perfil elegido.
+    // Version 1.0
+    public function jerarquiaDetalle($id)
+    {
+        try {
+            if (!$this->tienePermisoJerarquia('ejecutar')) {
+                return response()->json(RespuestaApi::returnResultado('error', 'No tiene permiso para ver la jerarquía de perfiles.', null));
+            }
+            $perfilId = $this->perfilJerarquia($id);
+            if ($perfilId === null) {
+                return response()->json(RespuestaApi::returnResultado('error', 'El perfil no existe.', null));
+            }
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $this->detalleJerarquia($perfilId)));
+        } catch (\Throwable $th) {
+            (new Funciones())->logError(ProfileController::class, 'Error al buscar la jerarquía del perfil: ' . json_encode($id), $th);
+
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo cargar la jerarquía del perfil.', null));
+        }
+    }
+
+    // 13-dic: Jerarquía de perfiles: solo las personas activas de un perfil, para abrirlas en «Tiene a cargo»
+    // (crm.fn_profiles_a_cargo_personas_listar).
+    // Version 1.0
+    public function jerarquiaPersonas($id)
+    {
+        try {
+            if (!$this->tienePermisoJerarquia('ejecutar')) {
+                return response()->json(RespuestaApi::returnResultado('error', 'No tiene permiso para ver la jerarquía de perfiles.', null));
+            }
+            $perfilId = $this->perfilJerarquia($id);
+            if ($perfilId === null) {
+                return response()->json(RespuestaApi::returnResultado('error', 'El perfil no existe.', null));
+            }
+            $fila = DB::selectOne('SELECT crm.fn_profiles_a_cargo_personas_listar(?::integer) AS datos', [$perfilId]);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', json_decode($fila->datos)));
+        } catch (\Throwable $th) {
+            (new Funciones())->logError(ProfileController::class, 'Error al listar las personas del perfil: ' . json_encode($id), $th);
+
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron cargar las personas del perfil.', null));
+        }
+    }
+
+    // 13-dic: Jerarquía de perfiles: reemplaza los perfiles a cargo (círculos y él mismo los frena crm.fn_profiles_a_cargo_reemplazar),
+    // deja la auditoría del perfil y devuelve el árbol y el detalle ya guardados.
+    // Version 1.0
+    public function jerarquiaGuardar(Request $request, $id)
+    {
+        try {
+            if (!$this->tienePermisoJerarquia('edit')) {
+                return response()->json(RespuestaApi::returnResultado('error', 'No tiene permiso para modificar la jerarquía de perfiles.', null));
+            }
+            $perfilId = $this->perfilJerarquia($id);
+            if ($perfilId === null) {
+                return response()->json(RespuestaApi::returnResultado('error', 'El perfil no existe.', null));
+            }
+            if (!is_array($request->input('a_cargo'))) {
+                return response()->json(RespuestaApi::returnResultado('error', 'Faltan los perfiles a cargo.', null));
+            }
+
+            // 13-dic: el árbol y el detalle se leen dentro de la transacción: si algo falla, no queda nada guardado.
+            $datos = DB::transaction(function () use ($request, $perfilId) {
+                $fotoAntes = $this->fotoAuditoriaPerfil($perfilId);
+                $this->guardarPerfilesACargo($request, $perfilId);
+                $this->registrarAuditoriaPerfil($request, $perfilId, 'UPDATE', $fotoAntes);
+
+                return ['arbol' => $this->arbolJerarquia(), 'detalle' => $this->detalleJerarquia($perfilId)];
+            });
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se guardó con éxito', $datos));
+        } catch (\Throwable $th) {
+            // 13-dic: si lo frenó la función de perfiles a cargo, su mensaje; si no, el error al log y un mensaje genérico.
+            $mensaje = $th instanceof Exception ? $this->mensajeError($th) : null;
+            if ($mensaje !== null) {
+                return response()->json(RespuestaApi::returnResultado('error', $mensaje, null));
+            }
+            (new Funciones())->logError(ProfileController::class, 'Error al guardar la jerarquía del perfil: ' . json_encode($id), $th);
+
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo guardar la jerarquía.', null));
         }
     }
 
@@ -496,6 +639,66 @@ class ProfileController extends Controller
         $ids = array_values(array_unique(array_map('intval', (array) $request->input('tipos_caso', []))));
 
         DB::select('SELECT crm.fn_perfil_tipo_caso_reemplazar(?, ?::jsonb)', [$profileId, json_encode($ids)]);
+    }
+
+    // 13-dic: Perfiles › Inicio: sin a_cargo en el request no se tocan. Las validaciones (círculos, él mismo) van en la función.
+    private function guardarPerfilesACargo(Request $request, $profileId)
+    {
+        if (!$request->has('a_cargo')) {
+            return;
+        }
+
+        $ids = array_values(array_unique(array_map('intval', (array) $request->input('a_cargo', []))));
+
+        DB::select('SELECT crm.fn_profiles_a_cargo_reemplazar(?, ?::jsonb, ?::jsonb)', [
+            $profileId,
+            json_encode($ids),
+            json_encode($this->contextoAuditoriaForense($request)),
+        ]);
+    }
+
+    // 13-dic: el código que levantó la función (MENSAJES_ERROR), o null si es otro error.
+    private function mensajeError(Exception $e): ?string
+    {
+        foreach (self::MENSAJES_ERROR as $codigo => $mensaje) {
+            if (strpos($e->getMessage(), $codigo) !== false) {
+                return $mensaje;
+            }
+        }
+
+        return null;
+    }
+
+    // 13-dic: Jerarquía de perfiles: la bandera (ejecutar o edit) del menú JERARQUIA-PERFILES del usuario, con crm.fn_access_verificar.
+    private function tienePermisoJerarquia(string $bandera): bool
+    {
+        $fila = DB::selectOne('SELECT crm.fn_access_verificar(?::bigint, ?::text, ?::text) AS ok', [auth('api')->user()->id, 'JERARQUIA-PERFILES', $bandera]);
+
+        return $fila !== null && $fila->ok === true;
+    }
+
+    // 13-dic: el id de la ruta si es un entero positivo (hasta 2147483647) de un perfil que existe; si no, null.
+    private function perfilJerarquia($id): ?int
+    {
+        if (!ctype_digit((string) $id) || (int) $id < 1 || (int) $id > 2147483647) {
+            return null;
+        }
+
+        return Profile::whereKey((int) $id)->exists() ? (int) $id : null;
+    }
+
+    // 13-dic: sin «true» en json_decode, así los objetos siguen saliendo como objetos y los arreglos vacíos como [].
+    private function arbolJerarquia()
+    {
+        return json_decode(DB::selectOne('SELECT crm.fn_profiles_a_cargo_arbol_listar() AS datos')->datos);
+    }
+
+    // 13-dic: el detalle del perfil más candidatos (los perfiles de crm.fn_profiles_a_cargo_listar), en una sola consulta.
+    private function detalleJerarquia(int $perfilId)
+    {
+        $fila = DB::selectOne("SELECT crm.fn_profiles_a_cargo_detalle_buscar(?::integer) || jsonb_build_object('candidatos', crm.fn_profiles_a_cargo_listar(?::integer) -> 'perfiles') AS datos", [$perfilId, $perfilId]);
+
+        return json_decode($fila->datos);
     }
 
     // Foto del perfil (nombre, estado, permisos por menú y tipos de caso) para la auditoría; null si no existe.

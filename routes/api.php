@@ -35,6 +35,7 @@ use App\Http\Controllers\crm\CActividadClienteController;
 use App\Http\Controllers\crm\CActividadController;
 use App\Http\Controllers\crm\CasoController;
 use App\Http\Controllers\crm\CasoConsultaGarancheckController;
+use App\Http\Controllers\crm\CasoClienteContactoController;
 use App\Http\Controllers\crm\CFormularioController;
 use App\Http\Controllers\crm\ClienteCrmController;
 use App\Http\Controllers\crm\ClienteOpenceoController;
@@ -66,6 +67,8 @@ use App\Http\Controllers\crm\EntidadController;
 use App\Http\Controllers\crm\EstadosController;
 use App\Http\Controllers\crm\EstadosFormulasController;
 use App\Http\Controllers\crm\FaseController;
+use App\Http\Controllers\crm\FlujosTipoCasoController;
+use App\Http\Controllers\crm\InicioController;
 use App\Http\Controllers\crm\NotaController;
 use App\Http\Controllers\crm\NotificacionesController;
 use App\Http\Controllers\crm\PerfilAnalistasController;
@@ -173,6 +176,7 @@ use App\Http\Controllers\ventas\cotizador\CotizadorParametrosController;
 use App\Http\Controllers\ventas\cotizador\ComportamientoClienteParametrosController;
 use App\Http\Controllers\ventas\cotizador\PerfilClienteParametrosController;
 use App\Http\Controllers\ventas\cotizador\ActividadClienteParametrosController;
+use App\Http\Controllers\ventas\cotizador\PoliticaPagosRecsController;
 use App\Http\Controllers\ventas\cotizador\PerformanceCreditoController;
 // 11-nov-2026 (líneas): el catálogo de líneas (panel izquierdo de Performance crédito).
 use App\Http\Controllers\ventas\cotizador\LineaController;
@@ -321,6 +325,10 @@ Route::group(["prefix" => "formulario"], function ($router) {
 
 });
 
+Route::group(["prefix" => "openceo"], function ($router) {
+    Route::get('/validarIdentificacion', [Cliente2Controller::class, 'validarIdentificacion'])->middleware('throttle:60,1,validar-identificacion');
+});
+
 // PÁGINA WEB (tienda): contenido visible, sin login (el header y el footer están en public/headers y public/footers)
 Route::get('public/pagina-web/categorias-menu', [CategoriasTiendaController::class, 'menu']);
 
@@ -438,6 +446,11 @@ Route::get('prueba-flutter/visitas', [ItemPruebaFlutterController::class, 'visit
 Route::get('/crm/api-client/descargar/{token}', [ApiProxyController::class, 'descargar']);
 
 Route::group(['prefix' => 'crm', 'middleware' => ['jwt.auth', 'usuario.activo', 'verificar.version']], function () {
+    // 12-dic: el Inicio por perfil (/ae/inicio): encabezado, franjas y bloques de indicadores en una sola llamada.
+    Route::get('/inicio', [InicioController::class, 'inicio']);
+    // 13-dic: las personas activas de un perfil a su cargo (?perfil=; solo con el permiso «Ver el Inicio de otros perfiles»).
+    Route::get('/inicio/personas', [InicioController::class, 'personas']);
+
     // ? START POLITICAS
     Route::get('/listPoliticasPaginado', [PoliticaController::class, 'listPoliticasPaginado']);
     Route::get('/getPolitica/{id}', [PoliticaController::class, 'getPolitica']);
@@ -775,13 +788,15 @@ Route::group(['prefix' => 'crm', 'middleware' => ['jwt.auth', 'usuario.activo', 
     Route::get('/listTablerosByUserId/{user_id}', [TableroController::class, 'listTablerosByUserId']); // lista de tableros por user_id
 
     // !START MIS CASOS
-    Route::get('/listTableroMisCasosPendientes/{fechaInicio}/{fechaFin}/{user_id}', [TableroController::class, 'listTableroMisCasosPendientes']);
-    Route::get('/listTableroMisCasosTerminados/{fechaInicio}/{fechaFin}/{user_id}', [TableroController::class, 'listTableroMisCasosTerminados']);
-    Route::get('/listTableroMisCasosRechazados/{fechaInicio}/{fechaFin}/{user_id}', [TableroController::class, 'listTableroMisCasosRechazados']);
+    Route::get('/listarMisCasos', [TableroController::class, 'listarMisCasos']); // 9-dic: paginada (reemplaza a las 6 de abajo)
+    // QUITADO 9-dic:
+    // Route::get('/listTableroMisCasosPendientes/{fechaInicio}/{fechaFin}/{user_id}', [TableroController::class, 'listTableroMisCasosPendientes']);
+    // Route::get('/listTableroMisCasosTerminados/{fechaInicio}/{fechaFin}/{user_id}', [TableroController::class, 'listTableroMisCasosTerminados']);
+    // Route::get('/listTableroMisCasosRechazados/{fechaInicio}/{fechaFin}/{user_id}', [TableroController::class, 'listTableroMisCasosRechazados']);
 
-    Route::get('/listTableroMisCasosPendientesPorCampo/{tipo_campo}/{valor}/{user_id}', [TableroController::class, 'listTableroMisCasosPendientesPorCampo']);
-    Route::get('/listTableroMisCasosTerminadosPorCampo/{tipo_campo}/{valor}/{user_id}', [TableroController::class, 'listTableroMisCasosTerminadosPorCampo']);
-    Route::get('/listTableroMisCasosRechazadosPorCampo/{tipo_campo}/{valor}/{user_id}', [TableroController::class, 'listTableroMisCasosRechazadosPorCampo']);
+    // Route::get('/listTableroMisCasosPendientesPorCampo/{tipo_campo}/{valor}/{user_id}', [TableroController::class, 'listTableroMisCasosPendientesPorCampo']);
+    // Route::get('/listTableroMisCasosTerminadosPorCampo/{tipo_campo}/{valor}/{user_id}', [TableroController::class, 'listTableroMisCasosTerminadosPorCampo']);
+    // Route::get('/listTableroMisCasosRechazadosPorCampo/{tipo_campo}/{valor}/{user_id}', [TableroController::class, 'listTableroMisCasosRechazadosPorCampo']);
     // !END MIS CASOS
 
 
@@ -977,6 +992,8 @@ Route::group(['prefix' => 'crm', 'middleware' => ['jwt.auth', 'usuario.activo', 
     Route::get('/listDatosCotizadorTipoCaso/{tipo_caso_id}', [RequerimientoController::class, 'listDatosCotizadorTipoCaso']);
     Route::post('/avisoDatoCotizadorRequerimiento', [RequerimientoController::class, 'avisoDatoCotizadorRequerimiento']);
     Route::get('/requerimientosAuditoria/{fase_id}', [RequerimientoController::class, 'requerimientosAuditoria']);
+    // 10-dic: lo que necesita el modal del requerimiento para configurar sus excepciones.
+    Route::get('/requerimientosExcepcionesDatos/{tipo_caso_id}', [RequerimientoController::class, 'requerimientosExcepcionesDatos']);
 
 
     // CActividadCliente
@@ -992,6 +1009,8 @@ Route::group(['prefix' => 'crm', 'middleware' => ['jwt.auth', 'usuario.activo', 
     Route::post('/addEstado', [EstadosController::class, 'addEstado']); // guardar
     Route::post('/editEstado/{id}', [EstadosController::class, 'editEstado']); // Editar
     Route::delete('/deleteEstado/{id}', [EstadosController::class, 'deleteEstado']); // Eliminar
+    Route::get('/listTipoEstado', [EstadosController::class, 'listTipoEstado']); // 12-dic: catálogo Inicio y fin (Inicial, Final)
+    Route::get('/listResultadoEstado', [EstadosController::class, 'listResultadoEstado']); // 12-dic: catálogo Resultado (Aprobado, Rechazado)
 
     // RespuestasCaso
 
@@ -1005,33 +1024,37 @@ Route::group(['prefix' => 'crm', 'middleware' => ['jwt.auth', 'usuario.activo', 
 
     Route::get('/listEstadosFormulasByTablero/{tab_id}', [EstadosFormulasController::class, 'listEstadosFormulasByTablero']); // listar
     Route::get('/listEstadosFormulasByTabIdByTipoCasoId/{tab_id}/{tipo_caso_id}', [EstadosFormulasController::class, 'listEstadosFormulasByTabIdByTipoCasoId']); // listar
-    Route::get('/listEstadosFormulasFlujoByTipoCasoId/{tipo_caso_id}', [EstadosFormulasController::class, 'listEstadosFormulasFlujoByTipoCasoId']); // 27-oct: flujo del tipo de caso (demo)
-    Route::get('/listFlujoCatalogosByTipoCasoId/{tipo_caso_id}', [EstadosFormulasController::class, 'listFlujoCatalogosByTipoCasoId']); // 28-oct: combos del editor del flujo (demo)
-    Route::post('/guardarFlujoTipoCaso/{tipo_caso_id}', [EstadosFormulasController::class, 'guardarFlujoTipoCaso']); // 28-oct: Guardar del editor del flujo (demo)
-    Route::post('/clonarTipoCaso/{tipo_caso_id}', [EstadosFormulasController::class, 'clonarTipoCaso']); // 28-oct: clonar el tipo de caso con su flujo (demo); 07-nov: con nombre
-    Route::get('/sugerirNombreClonTipoCaso/{tipo_caso_id}', [EstadosFormulasController::class, 'sugerirNombreClonTipoCaso']); // 07-nov: nombre que propone Clonar (demo)
-    // 07-nov: la URL era /listTiposCasoByTableroId/{tab_id}, que ya existe (TableroController, Mover casos) y quedaba tapada: renombrada.
-    Route::get('/listTiposCasoUsanTablero/{tab_id}', [EstadosFormulasController::class, 'listTiposCasoUsanTablero']); // 07-nov: tipos de caso que usan un tablero (demo)
-    Route::post('/crearFaseFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'crearFaseFlujo']); // 07-nov: nueva fase desde el editor del flujo (demo)
-    Route::post('/ordenarFasesFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'ordenarFasesFlujo']); // 07-nov: ordenar las fases de un tablero desde el editor (demo)
-    // 07-nov (etapas 2 y 3 del editor de flujos, demo): configuración del tablero, tableros del tipo, copiar y revisar.
-    Route::get('/listConfiguracionTableroFlujo/{tab_id}', [EstadosFormulasController::class, 'listConfiguracionTableroFlujo']);
-    Route::post('/modificarFaseFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'modificarFaseFlujo']);
-    Route::post('/crearEstadoFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'crearEstadoFlujo']);
-    Route::post('/modificarEstadoFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'modificarEstadoFlujo']);
-    Route::post('/eliminarEstadoFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'eliminarEstadoFlujo']);
-    Route::post('/crearRespuestaFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'crearRespuestaFlujo']);
-    Route::post('/modificarRespuestaFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'modificarRespuestaFlujo']);
-    Route::post('/eliminarRespuestaFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'eliminarRespuestaFlujo']);
-    Route::get('/listTablerosTipoCasoFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'listTablerosTipoCasoFlujo']);
-    Route::post('/agregarTableroTipoCasoFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'agregarTableroTipoCasoFlujo']);
-    Route::post('/quitarTableroTipoCasoFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'quitarTableroTipoCasoFlujo']);
-    Route::post('/prepararCopiaFormulasFlujo/{tipo_caso_id}', [EstadosFormulasController::class, 'prepararCopiaFormulasFlujo']);
-    Route::post('/revisarFlujoTipoCaso/{tipo_caso_id}', [EstadosFormulasController::class, 'revisarFlujoTipoCaso']);
     Route::post('/addEstadosFormulas', [EstadosFormulasController::class, 'addEstadosFormulas']); // guardar
     Route::post('/editEstadosFormulas/{id}', [EstadosFormulasController::class, 'editEstadosFormulas']); // Editar
     Route::delete('/deleteEstadosFormulas/{id}', [EstadosFormulasController::class, 'deleteEstadosFormulas']); // Eliminar
     Route::get('/listarTiposCasoTablero/{tab_id}', [EstadosFormulasController::class, 'listarTiposCasoTablero']); // listar
+
+    // FLUJOS POR TIPO DE CASO (menú FLUJOS-TIPO-CASO). 12-dic-2026: venían de EstadosFormulasController, con las mismas URLs.
+
+    Route::get('/listEstadosFormulasFlujoByTipoCasoId/{tipo_caso_id}', [FlujosTipoCasoController::class, 'listEstadosFormulasFlujoByTipoCasoId']); // 27-oct: flujo del tipo de caso
+    Route::get('/listFlujoCatalogosByTipoCasoId/{tipo_caso_id}', [FlujosTipoCasoController::class, 'listFlujoCatalogosByTipoCasoId']); // 28-oct: combos del editor del flujo
+    Route::post('/guardarFlujoTipoCaso/{tipo_caso_id}', [FlujosTipoCasoController::class, 'guardarFlujoTipoCaso']); // 28-oct: Guardar del editor del flujo
+    Route::post('/clonarTipoCaso/{tipo_caso_id}', [FlujosTipoCasoController::class, 'clonarTipoCaso']); // 28-oct: clonar el tipo de caso con su flujo; 07-nov: con nombre
+    Route::get('/sugerirNombreClonTipoCaso/{tipo_caso_id}', [FlujosTipoCasoController::class, 'sugerirNombreClonTipoCaso']); // 07-nov: nombre que propone Clonar
+    // 07-nov: la URL era /listTiposCasoByTableroId/{tab_id}, que ya existe (TableroController, Mover casos) y quedaba tapada: renombrada.
+    Route::get('/listTiposCasoUsanTablero/{tab_id}', [FlujosTipoCasoController::class, 'listTiposCasoUsanTablero']); // 07-nov: tipos de caso que usan un tablero
+    Route::post('/crearFaseFlujo/{tipo_caso_id}', [FlujosTipoCasoController::class, 'crearFaseFlujo']); // 07-nov: nueva fase desde el editor del flujo
+    Route::post('/ordenarFasesFlujo/{tipo_caso_id}', [FlujosTipoCasoController::class, 'ordenarFasesFlujo']); // 07-nov: ordenar las fases de un tablero desde el editor; 11-dic: también el orden de los casos
+    Route::post('/modificarCrearCasoAlConsultarFlujo/{tipo_caso_id}', [FlujosTipoCasoController::class, 'modificarCrearCasoAlConsultarFlujo']); // 11-dic: switch «Crear el caso al consultar el cliente» desde el editor
+    // 07-nov (etapas 2 y 3 del editor de flujos): configuración del tablero, tableros del tipo, copiar y revisar.
+    Route::get('/listConfiguracionTableroFlujo/{tab_id}', [FlujosTipoCasoController::class, 'listConfiguracionTableroFlujo']);
+    Route::post('/modificarFaseFlujo/{tipo_caso_id}', [FlujosTipoCasoController::class, 'modificarFaseFlujo']);
+    Route::post('/crearEstadoFlujo/{tipo_caso_id}', [FlujosTipoCasoController::class, 'crearEstadoFlujo']);
+    Route::post('/modificarEstadoFlujo/{tipo_caso_id}', [FlujosTipoCasoController::class, 'modificarEstadoFlujo']);
+    Route::post('/eliminarEstadoFlujo/{tipo_caso_id}', [FlujosTipoCasoController::class, 'eliminarEstadoFlujo']);
+    Route::post('/crearRespuestaFlujo/{tipo_caso_id}', [FlujosTipoCasoController::class, 'crearRespuestaFlujo']);
+    Route::post('/modificarRespuestaFlujo/{tipo_caso_id}', [FlujosTipoCasoController::class, 'modificarRespuestaFlujo']);
+    Route::post('/eliminarRespuestaFlujo/{tipo_caso_id}', [FlujosTipoCasoController::class, 'eliminarRespuestaFlujo']);
+    Route::get('/listTablerosTipoCasoFlujo/{tipo_caso_id}', [FlujosTipoCasoController::class, 'listTablerosTipoCasoFlujo']);
+    Route::post('/agregarTableroTipoCasoFlujo/{tipo_caso_id}', [FlujosTipoCasoController::class, 'agregarTableroTipoCasoFlujo']);
+    Route::post('/quitarTableroTipoCasoFlujo/{tipo_caso_id}', [FlujosTipoCasoController::class, 'quitarTableroTipoCasoFlujo']);
+    Route::post('/prepararCopiaFormulasFlujo/{tipo_caso_id}', [FlujosTipoCasoController::class, 'prepararCopiaFormulasFlujo']);
+    Route::post('/revisarFlujoTipoCaso/{tipo_caso_id}', [FlujosTipoCasoController::class, 'revisarFlujoTipoCaso']);
 
 
     // ActividadesFormulas
@@ -1182,10 +1205,14 @@ Route::group(['prefix' => 'crm', 'middleware' => ['jwt.auth', 'usuario.activo', 
     Route::get('/casoConsultaGarancheck/{caso_id}', [CasoConsultaGarancheckController::class, 'mostrar'])->where('caso_id', '[0-9]+');
     // 26-nov: comportamiento y tipo de cliente del caso (cabecera del modal; la misma regla de la tarjeta del tablero)
     Route::get('/perfilComportamientoCaso/{caso_id}', [CasoController::class, 'perfilComportamientoCaso'])->where('caso_id', '[0-9]+');
+    // 17-dic: la barra del cliente arriba de los tabs del caso (4 contadores y los otros casos activos del aviso)
+    Route::get('/resumenClienteCaso/{caso_id}', [CasoController::class, 'resumenClienteCaso'])->where('caso_id', '[0-9]+');
     // 26-nov: opciones de los filtros de comportamiento y tipo de cliente (Kanban y lista)
     Route::get('/perfilComportamientoOpciones', [CasoController::class, 'perfilComportamientoOpciones']);
     // 30-oct (fase 3b de Yupana): el botón Calificar / Reintentar del caso: consulta con la agencia del caso, casa la consulta y guarda la calificación.
     Route::post('/casoCalificar/{caso_id}', [CasoConsultaGarancheckController::class, 'calificar'])->where('caso_id', '[0-9]+')->middleware('throttle:20,1,caso-calificar');
+    // 11-dic: el ACEPTAR de Nuevo Caso al consultar: correo y celular al cliente y al formulario del caso.
+    Route::post('/casoClienteContacto/{caso_id}', [CasoClienteContactoController::class, 'modificar'])->where('caso_id', '[0-9]+')->middleware('throttle:60,1,caso-cliente-contacto');
     // 19-nov-2026: la precalifica del caso (pestaña Precalifica) y su Reintentar (sale solo si falló).
     Route::get('/listPrecalifica/{caso_id}', [PrecalificaController::class, 'listPrecalifica'])->where('caso_id', '[0-9]+');
     Route::post('/reintentarPrecalifica/{caso_id}', [PrecalificaController::class, 'reintentarPrecalifica'])->where('caso_id', '[0-9]+');
@@ -1454,6 +1481,10 @@ Route::group(["prefix" => "formulario", 'middleware' => ['jwt.auth', 'usuario.ac
     Route::get('/listCFormulario/{cForm_id}', [Formulario2Controller::class, 'listCFormulario']);
     Route::post('/editValorRespuesta/{id}', [Formulario2Controller::class, 'editValorRespuesta']); // Editar
 
+    // 9-dic: editor de formularios: respuestas por campo (aviso) y anchos de la vista previa en lote
+    Route::get('/listConteoRespuestasCampos/{form_id}', [Formulario2Controller::class, 'listConteoRespuestasCampos'])->whereNumber('form_id');
+    Route::post('/editAnchosCampos', [Formulario2Controller::class, 'editAnchosCampos']);
+
     // Route::get('/listCliente_byIdentificacion/{identificacion}', [Formulario2Controller::class, 'listCliente_byIdentificacion']); // lista del cliente por cedula
     Route::get('/listFacturasPendientes/{fechaInicio}/{fechaFin}', [Formulario2Controller::class, 'listFacturasPendientes']); // lista de facturas
     Route::get('/listFacturasProcesadas/{fechaInicio}/{fechaFin}', [Formulario2Controller::class, 'listFacturasProcesadas']); // lista de facturas
@@ -1508,6 +1539,8 @@ Route::group(["prefix" => "crm/audi", 'middleware' => ['jwt.auth', 'usuario.acti
 
 Route::group(["prefix" => "crm/robot", 'middleware' => ['jwt.auth', 'usuario.activo', 'verificar.version']], function ($router) {
     Route::get('/reasignarCaso/{estadoFormId}/{casoId}/{tableroActualId}/{banMostrarVistaCreditoAprobado?}', [RobotCasoController::class, 'reasignarCaso']);
+    // 10-dic: responder con lo que pide la fórmula (observación y/o una opción).
+    Route::post('/responderCaso', [RobotCasoController::class, 'responderCaso']);
 });
 
 // CONSULTA DE IDENTIDAD POR CEDULA (fuentes externas: SRI oficial + Ecuador Legal)
@@ -1783,7 +1816,8 @@ Route::group(["prefix" => "openceo", 'middleware' => ['jwt.auth', 'usuario.activ
     Route::get('/solicitudCreditoCliente/{cliId}', [Cliente2Controller::class, 'solicitudCredito']);
     Route::get('/buscarClienteIdentificacion', [Cliente2Controller::class, 'buscarPorIdentificacion']);
     // 08-dic: solo dice si la cédula o el RUC es válido (campo IDENTIFICACION de los formularios)
-    Route::get('/validarIdentificacion', [Cliente2Controller::class, 'validarIdentificacion']);
+    // MOVIDA 09-dic a RUTAS SIN TOKEN: el formulario externo no tiene sesión (daba 401 y recargaba la página).
+    // Route::get('/validarIdentificacion', [Cliente2Controller::class, 'validarIdentificacion']);
     Route::get('/clienteAuditoria', [Cliente2Controller::class, 'clienteAuditoria']);
     Route::get('/clienteSolicitudCreditoHistorial', [Cliente2Controller::class, 'solicitudCreditoHistorial']);
     Route::get('/direccionesHistoricoCliente', [Cliente2Controller::class, 'direccionesHistorico']);
@@ -1825,6 +1859,11 @@ Route::group(['prefix' => 'profile', 'middleware' => ['jwt.auth', 'usuario.activ
     Route::get('buscarAccesosByProfileId/{id}', [ProfileController::class, 'buscarAccesosByProfileId']);
     Route::get('listarPerfiles', [ProfileController::class, 'listarPerfiles']); // listado paginado (profile-list)
     Route::get('tiposCasoPerfil/{id}', [ProfileController::class, 'tiposCasoPerfil']); // tipos de caso de Todos los casos
+    Route::get('perfilesACargo/{id}', [ProfileController::class, 'perfilesACargo']); // 13-dic: Perfiles › Inicio, perfiles a cargo
+    Route::get('jerarquia', [ProfileController::class, 'jerarquia']); // 13-dic: Configuración › Jerarquía de perfiles
+    Route::get('jerarquia/{id}', [ProfileController::class, 'jerarquiaDetalle']);
+    Route::get('jerarquia/{id}/personas', [ProfileController::class, 'jerarquiaPersonas']); // 13-dic: «Tiene a cargo», personas de un perfil
+    Route::post('jerarquia/{id}', [ProfileController::class, 'jerarquiaGuardar']);
     Route::get('perfilAuditoria', [ProfileController::class, 'perfilAuditoria']); // modal de auditoría del perfil
 });
 
@@ -2222,6 +2261,11 @@ Route::group(["prefix" => "ventas", 'middleware' => ['jwt.auth', 'usuario.activo
     Route::get('/actividadClienteParametroAuditoria', [ActividadClienteParametrosController::class, 'actividadClienteParametroAuditoria']);
     // 11-nov-2026 (activo): la auditoría de TODA la pestaña Formal / Informal (el botón Auditoría de la cabecera).
     Route::get('/actividadClienteParametrosAuditoria', [ActividadClienteParametrosController::class, 'actividadClienteParametrosAuditoria']);
+
+    // 16-dic-2026: pestaña 5 «Política pagos» (solo pol_pagos_recs de las políticas activas de clientes).
+    Route::get('/listPoliticaPagosRecs', [PoliticaPagosRecsController::class, 'listPoliticaPagosRecs']);
+    Route::post('/guardarPoliticaPagosRecs', [PoliticaPagosRecsController::class, 'guardarPoliticaPagosRecs']);
+    Route::get('/politicaPagosRecsAuditoria', [PoliticaPagosRecsController::class, 'politicaPagosRecsAuditoria']);
 
     Route::get('/listPerformanceCredito', [PerformanceCreditoController::class, 'listPerformanceCredito']);
     Route::get('/listCombosPerformanceCredito', [PerformanceCreditoController::class, 'listCombosPerformanceCredito']);

@@ -19,6 +19,14 @@ use Illuminate\Support\Facades\Storage;
 
 class Formulario2Controller extends Controller
 {
+    // 9-dic: códigos que lanzan las funciones crm.fn_field_* y su mensaje para el usuario.
+    private const MENSAJES_ERROR = [
+        'FORMULARIO_NO_EXISTE' => 'El formulario no existe.',
+        'SIN_CAMPOS' => 'No hay anchos para guardar.',
+        'ANCHO_INVALIDO' => 'El ancho debe ser 1/4, 1/3, 1/2 o completo.',
+        'CAMPO_DE_OTRO_FORMULARIO' => 'Hay campos que no son de este formulario.',
+    ];
+
     public function __construct()
     {
         // $this->middleware('auth:api', ['except' => ['listAllClientesDynamo']]);
@@ -205,6 +213,12 @@ class Formulario2Controller extends Controller
     // Este listar se llama en el formulario externo
     public function listFormulario2($id)
     {
+        // 9-dic: sin sesión del CRM solo se abren los formularios marcados como externos.
+        $mensaje = Form::mensajeSinSesion($id);
+        if ($mensaje) {
+            return response()->json(RespuestaApi::returnResultado('error', $mensaje, null));
+        }
+
         try {
             $data = Form::where('id', $id)->where('isactive', true)
                 ->with([
@@ -443,6 +457,12 @@ class Formulario2Controller extends Controller
 
     public function addCDFormulario(Request $request)
     {
+        // 9-dic: sin sesión del CRM solo se guardan los formularios marcados como externos (Nuevo Caso va con token).
+        $mensaje = Form::mensajeSinSesion(json_decode($request->input('form_id'), true));
+        if ($mensaje) {
+            return response()->json(RespuestaApi::returnResultado('error', $mensaje, null));
+        }
+
         try {
             $data = DB::transaction(function () use ($request) {
 
@@ -537,6 +557,43 @@ class Formulario2Controller extends Controller
         } catch (Exception $e) {
             // En caso de error, capturamos la excepción y respondemos con el error
             return response()->json(RespuestaApi::returnResultado('error', 'Error', $e->getMessage()));
+        }
+    }
+
+    // 9-dic: respuestas con valor por campo, para avisar en el editor antes de cambiar el tipo o desactivar un campo.
+    public function listConteoRespuestasCampos($form_id)
+    {
+        try {
+            $data = DB::select('SELECT field_id, respuestas FROM crm.fn_field_contar_respuestas(?)', [$form_id]);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito.', $data));
+        } catch (Exception $e) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Error al contar las respuestas.', $e->getMessage()));
+        }
+    }
+
+    // 9-dic: guarda en lote los anchos de la vista previa del editor (crm.fn_field_modificar_anchos valida 3/4/6/12 y el formulario).
+    public function editAnchosCampos(Request $request)
+    {
+        try {
+            $datos = [
+                'form_id' => $request->input('form_id'),
+                'campos' => array_map(function ($campo) {
+                    return ['id' => $campo['id'] ?? null, 'width' => $campo['width'] ?? null];
+                }, (array) $request->input('campos', [])),
+            ];
+
+            $actualizados = DB::selectOne('SELECT crm.fn_field_modificar_anchos(?::jsonb) AS total', [json_encode($datos)])->total;
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se guardaron los anchos.', $actualizados));
+        } catch (Exception $e) {
+            foreach (self::MENSAJES_ERROR as $codigo => $mensaje) {
+                if (strpos($e->getMessage(), $codigo) !== false) {
+                    return response()->json(RespuestaApi::returnResultado('error', $mensaje, null));
+                }
+            }
+
+            return response()->json(RespuestaApi::returnResultado('error', 'Error al guardar los anchos.', $e->getMessage()));
         }
     }
 

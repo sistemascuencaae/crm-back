@@ -28,7 +28,14 @@ class Field extends Model
         "margin_bottom",
         "visible",
         "editable",
+        "width", // 9-dic: ancho de la columna (3, 4, 6 o 12; vacío = 12)
     ];
+
+    // 9-dic: vacío o cualquier otra cosa = null (todo el ancho); el CHECK de la BD solo acepta 3, 4, 6 y 12.
+    public function setWidthAttribute($value)
+    {
+        $this->attributes["width"] = in_array((int) $value, [3, 4, 6, 12], true) ? (int) $value : null;
+    }
 
     public function setCreatedAtAttribute($value)
     {

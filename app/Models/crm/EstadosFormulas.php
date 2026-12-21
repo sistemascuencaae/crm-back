@@ -69,4 +69,10 @@ class EstadosFormulas extends Model
     {
         return $this->belongsTo(Fase::class, "fase_id");
     }
+
+    // 10-dic: lo que pide al responder (solo si está activo).
+    public function datos_respuesta()
+    {
+        return $this->hasOne(EstadosFormulasDatosRespuesta::class, "estados_formulas_id")->where('estado', true);
+    }
 }

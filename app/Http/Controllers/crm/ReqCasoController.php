@@ -279,7 +279,9 @@ class ReqCasoController extends Controller
                     // $requerimiento->update(in_array($requerimiento->tipo_campo, RequerimientoCaso::TIPOS_AUTOMATICOS, true)
                     //     ? $request->only('descripcion')
                     //     : $request->all());
-                    $requerimiento->update($request->all());
+                    // QUITADO 10-dic (la pantalla manda Requerido y No editable ya calculados por las excepciones y quedaban grabados):
+                    // $requerimiento->update($request->all());
+                    $requerimiento->update($request->except(['requerido', 'editable', 'visible', 'excepciones', 'requerimientos_predefinidos_id']));
                     // START Bloque de código que genera un registro de auditoría manualmente
                     $audit->user_id = Auth::id();
                     $audit->event = 'updated';

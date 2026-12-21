@@ -12,6 +12,7 @@ use App\Http\Controllers\ventas\cotizador\PrecalificaController;
 use App\Http\Resources\crm\Funciones;
 use App\Http\Resources\RespuestaApi;
 use App\Models\configuracion\Agencia;
+use App\Models\configuracion\TipoCasoTablero;
 use App\Models\crm\Audits;
 use App\Models\crm\Caso;
 use App\Models\crm\ClienteCrm;
@@ -20,6 +21,8 @@ use App\Models\crm\credito\ClienteEnrolamiento;
 use App\Models\crm\Estados;
 use App\Models\crm\EstadosFormulas;
 use App\Models\crm\formularios2\CasoComprobante;
+use App\Models\crm\formularios2\CForm;
+use App\Models\crm\formularios2\Form;
 use App\Models\crm\Miembros;
 use App\Models\crm\Notificaciones;
 use App\Models\crm\ReferenciasCliente;
@@ -142,7 +145,8 @@ class CasoController extends Controller
             // // $newGrupo->nombre = 'GRUPO CASO ' . $caso->id;
             // // $newGrupo->uniqd = 'caso.grupo.' . $caso->id;
             // //$newGrupo->save();
-            $estadoInicial = Estados::where('tab_id', $caso->tablero_creacion_id)->where('tipo_estado_id', 1)->first();
+            // QUITADO 12-dic: $estadoInicial = Estados::where('tab_id', $caso->tablero_creacion_id)->where('tipo_estado_id', 1)->first();
+            $estadoInicial = Estados::where('tab_id', $caso->tablero_creacion_id)->where('tipo_estado_id', Estados::TIPO_INICIAL)->orderBy('id')->first(); // 12-dic: el Inicial, por id
             //--------------------
             $caso->estado_2 = $estadoInicial->id;
             $caso->nombre = 'CASO # ' . $caso->id;
@@ -269,6 +273,27 @@ class CasoController extends Controller
         } catch (\Throwable $e) {
             (new Funciones())->logError(CasoController::class, 'No se pudo casar la consulta GaranCheck con el caso #' . $casoId, $e);
         }
+    }
+
+    // 11-dic: los códigos de crm.fn_caso_consulta_asignar (la consulta de la lupa de Nuevo Caso).
+    private const MENSAJES_CONSULTA_CASO = [
+        'CONSULTA_DE_OTRA_IDENTIFICACION' => 'La consulta no es de esa identificación; salga y vuelva a consultar.',
+        'CONSULTA_CON_OTRO_CASO' => 'Esa consulta ya tiene un caso; salga y vuelva a consultar.',
+        'CASO_CON_OTRA_CONSULTA' => 'El caso ya tiene otra consulta.',
+        'CONSULTA_NO_EXISTE' => 'La consulta ya no existe; salga y vuelva a consultar.',
+    ];
+
+    // 11-dic: el mensaje de un código de crm.fn_caso_consulta_asignar, o null si el error es otro.
+    private function mensajeConsultaCaso(\Throwable $e): ?string
+    {
+        $texto = $e instanceof \Illuminate\Database\QueryException && $e->getPrevious() ? $e->getPrevious()->getMessage() : $e->getMessage();
+        foreach (self::MENSAJES_CONSULTA_CASO as $codigo => $mensaje) {
+            if (strpos($texto, $codigo) !== false) {
+                return $mensaje;
+            }
+        }
+
+        return null;
     }
 
     // 07-nov: mensaje cuando el usuario que crea el caso no tiene una agencia que exista en crm.agencia.
@@ -619,6 +644,16 @@ class CasoController extends Controller
                 // Si el servidor de websockets está caído, el bloqueo YA quedó guardado:
                 // solo se anota el error en el log y se responde "success" igual
                 $log->logError(CasoController::class, 'No se pudo emitir el evento del bloqueo del caso #' . $casoId, $e);
+            }
+
+            // 18-dic: al abrir el caso desde el Kanban o la Lista, los tiempos se calculan aquí (antes, otra petición de la ventana).
+            // Si falla queda en el log: el caso ya está bloqueado y se abre igual.
+            if ($request->boolean('calcularTiempos')) {
+                try {
+                    $this->editCalcularTiemposCaso($casoId);
+                } catch (\Throwable $e) {
+                    $log->logError(CasoController::class, 'No se pudieron calcular los tiempos al abrir el caso #' . $casoId, $e);
+                }
             }
 
             return response()->json(RespuestaApi::returnResultado('success', 'El caso se actualizó con éxito', $data));
@@ -1148,10 +1183,36 @@ class CasoController extends Controller
             return response()->json(RespuestaApi::returnResultado('success', 'Perfil y comportamiento del caso', [
                 'perfil_cliente' => $caso->perfil_cliente,
                 'comportamiento_cliente' => $caso->comportamiento_cliente,
+                // 18-dic: la franja encima de los comentarios
+                'ultima_respuesta' => $caso->ultima_respuesta,
             ]));
         } catch (Exception $e) {
             $log->logError(CasoController::class, 'Error al leer el perfil y el comportamiento del caso #' . $casoId, $e);
             return response()->json(RespuestaApi::returnResultado('error', 'No se pudo leer el perfil y el comportamiento del caso.', null));
+        }
+    }
+
+    // 17-dic: la barra del cliente arriba de los tabs del caso: los 4 contadores y los otros casos activos para el aviso
+    // (crm.fn_caso_resumen_cliente). Sin identificación en el caso, data = null.
+    public function resumenClienteCaso($casoId)
+    {
+        $log = new Funciones();
+        try {
+            $fila = DB::selectOne('SELECT * FROM crm.fn_caso_resumen_cliente(?)', [(int) $casoId]);
+            if (!$fila) {
+                return response()->json(RespuestaApi::returnResultado('success', 'El caso no tiene cliente', null));
+            }
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Resumen del cliente del caso', [
+                'total_casos' => (int) $fila->total_casos,
+                'casos_activos' => (int) $fila->casos_activos,
+                'referencias' => (int) $fila->referencias,
+                'solicitudes' => (int) $fila->solicitudes,
+                'otros_activos' => json_decode($fila->otros_activos ?? '[]', true) ?? [],
+            ]));
+        } catch (Exception $e) {
+            $log->logError(CasoController::class, 'Error al leer el resumen del cliente del caso #' . $casoId, $e);
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo leer el resumen del cliente.', null));
         }
     }
 
@@ -1330,22 +1391,55 @@ class CasoController extends Controller
             //     WHERE rc.titulo IS null and rp.fase_id = ? order by rp.orden asc',
             //     [$casoId, $faseId]
             // );
+            // 10-dic: también la copia de las excepciones que lo cambian (nace con ella; las de después no lo tocan).
+            // QUITADO 11-dic (ya existía si el caso tenía CUALQUIER fila con ese título: un nombre repetido no llegaba):
+            // $reqFase = DB::select(
+            //     'SELECT req_pre.*, crm.fn_requerimientos_predefinidos_excepciones_copia(req_pre.id) AS excepciones_copia
+            //                         from crm.requerimientos_predefinidos req_pre
+            //                     left join crm.requerimientos_caso req_caso on req_caso.caso_id = ?
+            //                         and req_caso.titulo = req_pre.nombre
+            //                     WHERE req_caso.titulo IS null
+            //                         and req_pre.fase_id = ?
+            //                         and req_pre.tipo_caso_id = ?
+            //                     order by req_pre.orden asc',
+            //     [$casoId, $faseId, $tipo_caso_id]
+            // );
+            // 11-dic: ya existe si el caso tiene una fila de ESE predefinido. Las viejas (sin id, o de un predefinido borrado
+            // o de otro tipo de caso) se comparan por título, como antes.
             $reqFase = DB::select(
-                'SELECT req_pre.* 
-                                    from crm.requerimientos_predefinidos req_pre
-                                left join crm.requerimientos_caso req_caso on req_caso.caso_id = ? 
-                                    and req_caso.titulo = req_pre.nombre
-                                WHERE req_caso.titulo IS null 
-                                    and req_pre.fase_id = ? 
-                                    and req_pre.tipo_caso_id = ? 
-                                order by req_pre.orden asc',
-                [$casoId, $faseId, $tipo_caso_id]
+                'SELECT req_pre.*, crm.fn_requerimientos_predefinidos_excepciones_copia(req_pre.id) AS excepciones_copia
+                   FROM crm.requerimientos_predefinidos req_pre
+                  WHERE req_pre.fase_id = ?
+                    AND req_pre.tipo_caso_id = ?
+                    AND NOT EXISTS (
+                          SELECT 1
+                            FROM crm.requerimientos_caso req_caso
+                           WHERE req_caso.caso_id = ?
+                             AND (req_caso.requerimientos_predefinidos_id = req_pre.id
+                                  OR (req_caso.titulo = req_pre.nombre
+                                      AND NOT EXISTS (SELECT 1
+                                                        FROM crm.requerimientos_predefinidos otro
+                                                       WHERE otro.id = req_caso.requerimientos_predefinidos_id
+                                                         AND otro.tipo_caso_id = req_pre.tipo_caso_id))))
+                  ORDER BY req_pre.orden ASC',
+                [$faseId, $tipo_caso_id, $casoId]
             );
+
+            // 11-dic: llaves del formulario que ya usa el caso. Un nombre repetido lleva _<id del predefinido> para no
+            // compartir el campo en la pantalla; la primera queda igual.
+            $llavesUsadas = array_flip(DB::table('crm.requerimientos_caso')->where('caso_id', $casoId)
+                ->whereNotNull('form_control_name')->pluck('form_control_name')->all());
 
             // QUITADO 27-nov (ya no hay requerimientos automáticos): $hayAutomaticos = false;
             for ($i = 0; $i < sizeof($reqFase); $i++) {
                 $reqCaso = new RequerimientoCaso();
-                $reqCaso->form_control_name = Funciones::fun_obtenerAlfanumericos($reqFase[$i]->nombre);
+                // QUITADO 11-dic (dos con el mismo nombre compartían la llave): $reqCaso->form_control_name = Funciones::fun_obtenerAlfanumericos($reqFase[$i]->nombre);
+                $llave = Funciones::fun_obtenerAlfanumericos($reqFase[$i]->nombre);
+                if (isset($llavesUsadas[$llave])) {
+                    $llave .= '_' . $reqFase[$i]->id;
+                }
+                $llavesUsadas[$llave] = true;
+                $reqCaso->form_control_name = $llave;
                 $reqCaso->user_requiere_id = $userCreadorId;
                 $reqCaso->titulo = $reqFase[$i]->nombre;
                 $reqCaso->fas_id = $reqFase[$i]->fase_id;
@@ -1364,6 +1458,12 @@ class CasoController extends Controller
                 $reqCaso->fases_habilitadas = $reqFase[$i]->fases_habilitadas ?? ('{' . (int) $reqFase[$i]->fase_id . '}');
                 // 06-nov: el dato que le manda al cotizador. No está en el fillable: desde el caso no se puede cambiar.
                 $reqCaso->dato_cotizador = $reqFase[$i]->dato_cotizador ?? null;
+                // 10-dic: de qué predefinido nace, su Visible y la copia de sus excepciones (fuera del fillable).
+                $reqCaso->requerimientos_predefinidos_id = $reqFase[$i]->id;
+                $reqCaso->visible = $reqFase[$i]->visible ?? true;
+                $reqCaso->excepciones = $reqFase[$i]->excepciones_copia !== null
+                    ? json_decode($reqFase[$i]->excepciones_copia, true)
+                    : null;
 
                 if ($reqCaso->tipo_campo == 'lista') {
                     $array = explode(';', $reqCaso->valor_lista);
@@ -1697,6 +1797,7 @@ class CasoController extends Controller
                         "caso_id" => $caso_id,
                         "est_caso_id" => $estado_2,
                         "estado_caso" => $caso->estadodos->nombre,
+                        "resultado_estado_id" => $caso->estadodos->resultado_estado_id, // 12-dic: el resultado del momento
                         "tiempo_cambio" => '00:00:00',
                         "fase" => $faseNueva->nombre,
                         "fase_id" => $fase_id,
@@ -1736,6 +1837,7 @@ class CasoController extends Controller
                         "caso_id" => $caso->id,
                         "est_caso_id" => $caso->estado_2,
                         "estado_caso" => $caso->estadodos->nombre,
+                        "resultado_estado_id" => $caso->estadodos->resultado_estado_id, // 12-dic: el resultado del momento
                         "tiempo_cambio" => '00:00:00',
                         "fase" => $caso->fase->nombre,
                         "fase_id" => $caso->fas_id,
@@ -2273,7 +2375,8 @@ class CasoController extends Controller
                     // 'tiempo_caso',
                 ])
                 ->whereHas('estadodos', function ($query) {
-                    $query->where('nombre', '!=', 'TERMINADO');
+                    // QUITADO 12-dic: $query->where('nombre', '!=', 'TERMINADO');
+                    $query->noTerminado(); // 12-dic: por marca
                 })
                 ->orderBy('id', 'desc')->get();
 
@@ -2321,7 +2424,8 @@ class CasoController extends Controller
                     // 'tiempo_caso',
                 ])
                 ->whereHas('estadodos', function ($query) {
-                    $query->where('nombre', 'TERMINADO');
+                    // QUITADO 12-dic: $query->where('nombre', 'TERMINADO');
+                    $query->terminado(); // 12-dic: por marca
                 })
                 ->orderBy('id', 'desc')->get();
 
@@ -2426,7 +2530,8 @@ class CasoController extends Controller
                 })
 
                 ->whereHas('estadodos', function ($query) {
-                    $query->where('nombre', 'PENDIENTE');
+                    // QUITADO 12-dic: $query->where('nombre', 'PENDIENTE');
+                    $query->where('tipo_estado_id', Estados::TIPO_INICIAL); // 12-dic: por marca
                 })
                 ->with([
                     'user',
@@ -2444,7 +2549,8 @@ class CasoController extends Controller
                     'tablero',
                     'fase.tablero',
                     'estadodos' => function ($query) {
-                        $query->where('nombre', 'PENDIENTE');
+                        // QUITADO 12-dic: $query->where('nombre', 'PENDIENTE');
+                        $query->where('tipo_estado_id', Estados::TIPO_INICIAL); // 12-dic: por marca
                     },
                     'tipocaso' => function ($query) {
                         $query->select('*', DB::raw("
@@ -2718,6 +2824,15 @@ class CasoController extends Controller
         }
         // id del formulario dinámico (cform) creado en el request previo addCDFormulario
         $formId2 = $request->input('form_id2');
+        // 11-dic: Nuevo Caso al consultar: la consulta de la lupa con la que nace el caso (null en el resto de altas).
+        $consultaId = $request->input('cliente_consulta_id');
+        unset($casoInput['cliente_consulta_id']);
+
+        // 9-dic: sin sesión del CRM solo se crean casos de formularios externos. Va antes del try: si se rechaza no se borra nada.
+        $mensajeSinSesion = Form::mensajeSinSesion($formId2 ? CForm::where('id', $formId2)->value('form_id') : null);
+        if ($mensajeSinSesion) {
+            return response()->json(RespuestaApi::returnResultado('error', $mensajeSinSesion, null));
+        }
 
         try {
             // 07-nov: con usuario autenticado (Nuevo caso del tablero; formulario externo abierto con sesión), el creador,
@@ -2729,13 +2844,14 @@ class CasoController extends Controller
                 $casoInput = array_merge($casoInput, $this->contextoCreadorCaso($actor));
             }
 
-            $casoCreado = DB::transaction(function () use ($casoInput, $miembros, $request) {
+            $casoCreado = DB::transaction(function () use ($casoInput, $miembros, $request, $consultaId) {
 
                 $caso = new Caso($casoInput);
                 $caso->fecha_ingreso_fase = now(); // orden de llegada: entra a su primera fase ahora
                 $caso->save();
 
-                $estadoInicial = Estados::where('tab_id', $caso->tablero_creacion_id)->where('tipo_estado_id', 1)->first();
+                // QUITADO 12-dic: $estadoInicial = Estados::where('tab_id', $caso->tablero_creacion_id)->where('tipo_estado_id', 1)->first();
+                $estadoInicial = Estados::where('tab_id', $caso->tablero_creacion_id)->where('tipo_estado_id', Estados::TIPO_INICIAL)->orderBy('id')->first(); // 12-dic: el Inicial, por id
 
                 //--------------------
                 $caso->estado_2 = $estadoInicial->id;
@@ -2758,6 +2874,10 @@ class CasoController extends Controller
 
                 $caso->save();
 
+                // 11-dic: con la consulta de la lupa, el caso queda con ESA (antes de calificar); si no sirve, no se crea el caso.
+                if ($consultaId !== null && $consultaId !== '') {
+                    DB::selectOne('SELECT crm.fn_caso_consulta_asignar(?, ?) AS consulta_id', [(int) $caso->id, $consultaId]);
+                }
                 // 27-oct: casa la consulta GaranCheck vigente del cliente con el caso (crm.caso.cliente_consulta_id).
                 $this->vincularConsultaGarancheck($caso->id);
                 // 19-nov: si el tipo de caso pide precalifica, se precalifica (después de la calificación). Nunca tumba el alta.
@@ -2842,7 +2962,9 @@ class CasoController extends Controller
 
             $log->logError(CasoController::class, 'Error al crear el caso; se revirtió el formulario dinámico (cform ' . $formId2 . ')', $e);
 
-            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo crear el caso: ' . $e->getMessage(), null));
+            // 11-dic: los códigos de crm.fn_caso_consulta_asignar salen con su mensaje; el resto, como antes.
+            // return response()->json(RespuestaApi::returnResultado('error', 'No se pudo crear el caso: ' . $e->getMessage(), null)); // QUITADO 11-dic
+            return response()->json(RespuestaApi::returnResultado('error', $this->mensajeConsultaCaso($e) ?? 'No se pudo crear el caso: ' . $e->getMessage(), null));
         }
 
         $log->logInfo(CasoController::class, 'Se guardo con exito el caso');
@@ -2850,10 +2972,17 @@ class CasoController extends Controller
         return response()->json(RespuestaApi::returnResultado('success', 'Se guardó con éxito', $casoCreado));
     }
 
-    public function getEstadoActualCaso($caso_id)
+    public function getEstadoActualCaso(Request $request, $caso_id)
     {
         try {
             $data = Caso::where('id', $caso_id)->with('estadodos.tablero')->first();
+
+            // 18-dic: el botón Acciones manda el tablero, el tipo, la fase y el estado con que se abrió el caso: van sus respuestas.
+            if ($data && $request->filled('tableroId')) {
+                $tipoTablero = TipoCasoTablero::conRespuestas((int) $request->input('tableroId'), (int) $request->input('tipoCasoId'),
+                    (int) $request->input('faseId'), (int) $request->input('estadoId'))->first();
+                $data->setAttribute('respuestas', optional($tipoTablero)->estado_formula);
+            }
 
             return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
         } catch (Exception $e) {
@@ -2873,6 +3002,8 @@ class CasoController extends Controller
 
         $estadoFormId = $request->input('estadoFormId');
         $casosIds = $request->input('casosIds'); // Array de IDs de casos
+        // 10-dic: lo que pide la fórmula al responder se contesta una vez y vale para todos los casos.
+        $datos = ['observacion' => $request->input('observacion'), 'opcion' => $request->input('opcion')];
 
         try {
             $formula = EstadosFormulas::find($estadoFormId);
@@ -2884,7 +3015,13 @@ class CasoController extends Controller
                 return response()->json(RespuestaApi::returnResultado('error', 'Error', 'Debe existir al menos un caso.'));
             }
 
-            $result = DB::transaction(function () use ($estadoFormId, $casosIds, $log) {
+            // 10-dic: si faltan los datos que pide, no se mueve ninguno.
+            $errorDatos = RobotCasoController::validarDatosRespuesta($estadoFormId, $datos);
+            if ($errorDatos !== null) {
+                return response()->json(RespuestaApi::returnResultado('error', $errorDatos, $errorDatos));
+            }
+
+            $result = DB::transaction(function () use ($estadoFormId, $casosIds, $log, $datos) {
                 $robot = new RobotCasoController();
                 $casosActualizados = [];
                 $casosConError = [];
@@ -2906,7 +3043,7 @@ class CasoController extends Controller
                                                             INNER JOIN crm.tablero t ON t.id = f.tab_id
                                                             WHERE c.id = ?', [$casoId])->id;
 
-                        $casoModificado = $robot->validacionReasignacionUsuario($estadoFormId, $casoId, $tableroActualId);
+                        $casoModificado = $robot->validacionReasignacionUsuario($estadoFormId, $casoId, $tableroActualId, $datos);
 
                         // Desbloquear el caso
                         $casoModificado->bloqueado = false;

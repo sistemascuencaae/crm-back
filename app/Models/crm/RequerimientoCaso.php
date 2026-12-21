@@ -6,6 +6,7 @@ use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\DB;
 
 class RequerimientoCaso extends Model
 {
@@ -13,6 +14,15 @@ class RequerimientoCaso extends Model
 
     use SoftDeletes;
     protected $table = 'crm.requerimientos_caso';
+
+    // 10-dic: la copia de las excepciones que recibió al nacer (fuera del $fillable: desde el caso no se cambia).
+    protected $casts = ['excepciones' => 'array'];
+
+    // 10-dic: cómo queda cada requerimiento con excepciones, calculado una vez por caso (se borra al leer o guardar sus filas).
+    private static $excepcionesPorCaso = [];
+
+    // 11-dic: va en el JSON para que el caso sepa si el «No editable» lo puso una excepción.
+    protected $appends = ['editable_por_excepcion'];
 
     // 06-nov: los tipos de campo que llena el sistema (crm.fn_requerimientos_caso_automaticos_calcular). Su configuración va en
     // valor_lista y su valor no se edita desde el caso.
@@ -93,5 +103,107 @@ class RequerimientoCaso extends Model
     public function getFasesHabilitadasAttribute($value)
     {
         return Requerimientos::fasesDesdePostgres($value);
+    }
+
+    // 18-dic: de los «productos» solo se guardan y se leen los elegidos (pro_id ... pro_id_10). Antes iba el catálogo entero en el
+    // caso y en cada cambio de la bitácora; el catálogo lo pide la pantalla. $campos = los atributos o un registro de crm.audits.
+    public static function productosElegidos(array $campos)
+    {
+        $lista = $campos['valor_multiple'] ?? null;
+        if ($lista === null || ($campos['tipo_campo'] ?? null) !== 'productos' || !array_key_exists('pro_id', $campos)) {
+            return $lista;
+        }
+
+        $ids = [];
+        foreach (['', '_2', '_3', '_4', '_5', '_6', '_7', '_8', '_9', '_10'] as $n) {
+            if (!empty($campos['pro_id' . $n])) {
+                $ids[] = (int) $campos['pro_id' . $n];
+            }
+        }
+
+        $elegidos = [];
+        if ($ids) {
+            $opciones = is_string($lista) ? json_decode($lista, true) : $lista;
+            if (!is_array($opciones)) {
+                return $lista;
+            }
+            $porId = array_column($opciones, null, 'id');
+            foreach ($ids as $id) {
+                if (isset($porId[$id])) {
+                    $elegidos[] = $porId[$id];
+                }
+            }
+        }
+
+        return is_string($lista) ? json_encode($elegidos) : $elegidos;
+    }
+
+    public function getValorMultipleAttribute($value)
+    {
+        return self::productosElegidos($this->attributes);
+    }
+
+    protected static function booted()
+    {
+        // 18-dic: aunque la pantalla mande el catálogo entero, se guardan solo los productos elegidos.
+        static::saving(function (RequerimientoCaso $requerimiento) {
+            if (array_key_exists('valor_multiple', $requerimiento->attributes)) {
+                $requerimiento->attributes['valor_multiple'] = self::productosElegidos($requerimiento->attributes);
+            }
+        });
+
+        $limpiar = function (RequerimientoCaso $requerimiento) {
+            unset(self::$excepcionesPorCaso[(int) $requerimiento->caso_id]);
+        };
+        static::retrieved($limpiar);
+        static::saved($limpiar);
+        static::deleted($limpiar);
+    }
+
+    // 10-dic: lo que dice crm.fn_requerimientos_caso_excepciones_calcular de esta fila; null si no recibió excepciones.
+    private function excepcionCalculada()
+    {
+        if (empty($this->attributes['excepciones']) || empty($this->attributes['id']) || empty($this->attributes['caso_id'])) {
+            return null;
+        }
+        $casoId = (int) $this->attributes['caso_id'];
+        if (!array_key_exists($casoId, self::$excepcionesPorCaso)) {
+            self::$excepcionesPorCaso[$casoId] = collect(DB::select(
+                'SELECT * FROM crm.fn_requerimientos_caso_excepciones_calcular(?)',
+                [$casoId]
+            ))->keyBy('id')->all();
+        }
+        return self::$excepcionesPorCaso[$casoId][(int) $this->attributes['id']] ?? null;
+    }
+
+    public function getVisibleAttribute($value)
+    {
+        $calculada = $this->excepcionCalculada();
+        return $calculada ? (bool) $calculada->visible : $value !== false;
+    }
+
+    // Un oculto nunca se pide; sin excepciones ni oculto, el valor de siempre.
+    public function getRequeridoAttribute($value)
+    {
+        $calculada = $this->excepcionCalculada();
+        if ($calculada) {
+            return (bool) $calculada->requerido;
+        }
+        return ($this->attributes['visible'] ?? null) === false ? false : $value;
+    }
+
+    // true = «No editable», como en los predefinidos.
+    public function getEditableAttribute($value)
+    {
+        $calculada = $this->excepcionCalculada();
+        return $calculada ? (bool) $calculada->editable : $value;
+    }
+
+    // 11-dic: true si una excepción le cambió el «No editable». Ese bloquea en todas sus fases habilitadas; el de su
+    // configuración solo en la fase donde nace (lo decide list-req-caso).
+    public function getEditablePorExcepcionAttribute()
+    {
+        $calculada = $this->excepcionCalculada();
+        return $calculada !== null && (bool) $calculada->editable !== (bool) ($this->attributes['editable'] ?? false);
     }
 }
