@@ -41,4 +41,15 @@ class Bodega extends Model
         )->where('usu_activo', true);
     }
 
+    // Usuarios activos que tienen esta bodega como destino
+    public function usuariosDestino()
+    {
+        return $this->belongsToMany(
+            Usuario::class,
+            'daccesobod_destino',
+            'bod_id_destino',
+            'usu_id'
+        )->where('usu_activo', true);
+    }
+
 }
