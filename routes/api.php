@@ -210,6 +210,8 @@ use App\Http\Controllers\inventarios\MarcaController;
 use App\Http\Controllers\inventarios\ProveedorController;
 use App\Http\Controllers\dropshipping\ProductoProveedorController;
 use App\Http\Controllers\multinivel\ClientesMultinivelController;
+use App\Http\Controllers\multinivel\ArbolMultinivelController;
+use App\Http\Controllers\multinivel\UsuariosMultinivelController;
 use App\Http\Controllers\inventarios\ProveedorProductoController;
 use App\Http\Controllers\ecommerce\HeaderController;
 use App\Http\Controllers\ecommerce\FooterController;
@@ -963,6 +965,8 @@ Route::group(['prefix' => 'crm', 'middleware' => ['jwt.auth', 'usuario.activo', 
     Route::get('/verificarAbreviacionEmpleado/{abreviacion}', [UserController::class, 'verificarAbreviacionEmpleado']); // abreviación ya usada en Dynamo
     Route::get('/proveedoresDropshipping', [UserController::class, 'proveedoresDropshipping']); // combo Proveedor del perfil DROPSHIPPING (paginado)
     Route::get('/proveedorDeUsuario/{userId}', [UserController::class, 'proveedorDeUsuario']); // proveedor ligado a un usuario (edición)
+    Route::get('/catalogosMultinivel', [UserController::class, 'catalogosMultinivel']); // listas del bloque de corredor (perfil MULTINIVEL)
+    Route::get('/corredorDeUsuario/{userId}', [UserController::class, 'corredorDeUsuario']); // datos de corredor de un usuario (edicion)
     Route::get('/listUsuariosByTableroId/{tablero_id}', [UserController::class, 'listUsuariosByTableroId']); // listar usuarios del tablero
     Route::get('/listUsuarioById/{user_id}', [UserController::class, 'listUsuarioById']); // listar usuario por ID
 
@@ -2387,6 +2391,17 @@ Route::group(["prefix" => "inventarios", 'middleware' => ['jwt.auth', 'usuario.a
 // MULTINIVEL: listado de clientes de los corredores, solo lectura.
 Route::group(["prefix" => "multinivel", 'middleware' => ['jwt.auth', 'usuario.activo', 'verificar.version']], function () {
     Route::get('/clientes', [ClientesMultinivelController::class, 'clientes']);
+    Route::get('/arbol', [ArbolMultinivelController::class, 'arbol']); // árbol de corredores (ARBOL-CORREDORES)
+    Route::post('/arbol/mover', [ArbolMultinivelController::class, 'mover']); // mover un corredor (con su familia) a otro padre o a N1
+    Route::get('/arbol/auditoria', [ArbolMultinivelController::class, 'auditoria']); // auditoría de un corredor (modal)
+    Route::get('/arbol/ver/{userId}', [ArbolMultinivelController::class, 'verCorredor']); // modal Ver (ojo)
+    Route::post('/arbol/aprobar', [ArbolMultinivelController::class, 'aprobar']); // check de la columna Aprobado
+    Route::get('/arbol/documento/{cdoId}', [ArbolMultinivelController::class, 'documento']); // abrir un documento del corredor
+    Route::get('/arbol/catalogos', [UsuariosMultinivelController::class, 'catalogos']); // bancos y tipos de cuenta (registrar corredor)
+    Route::post('/arbol/corredor', [UsuariosMultinivelController::class, 'registrarCorredor']); // registrar un corredor debajo de otro (botón +)
+    Route::get('/arbol/corredor/{userId}', [UsuariosMultinivelController::class, 'corredorParaEditar']); // datos para Editar corredor
+    Route::post('/arbol/corredor/{userId}', [UsuariosMultinivelController::class, 'editarCorredor']); // editar un corredor (botón Editar)
+    Route::get('/arbol/buscarPorCedula/{cedula}', [UsuariosMultinivelController::class, 'buscarPorCedula']); // precarga por cédula (registrar corredor)
 });
 
 // DROPSHIPPING: pantallas de los proveedores. El proveedor sale del usuario de la sesión (la base lo decide).
