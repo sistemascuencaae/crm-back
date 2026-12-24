@@ -21,6 +21,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class UserController extends Controller
@@ -45,14 +46,36 @@ class UserController extends Controller
         'PROVEEDOR_INACTIVO' => 'El proveedor está inactivo en el ERP: no se le pueden ligar usuarios.',
         'USUARIO_NO_EXISTE' => 'El usuario no existe.',
         'CAMPO_INVALIDO:cli_id' => 'El proveedor no es válido.',
+        // multinivel.fn_corredor_* (perfil MULTINIVEL: datos del corredor)
+        'REQUIERE_BANCO_OTRO' => 'Escriba el nombre del banco.',
+        'BANCO_OTRO_LARGO' => 'El nombre del banco puede tener máximo 100 caracteres.',
+        'REQUIERE_BANCO' => 'Seleccione el banco del corredor.',
+        'BANCO_INVALIDO' => 'El banco no es válido.',
+        'REQUIERE_CUENTA' => 'Ingrese el número de cuenta bancaria.',
+        'CUENTA_INVALIDA' => 'El número de cuenta solo puede tener números.',
+        'REQUIERE_TIPO_CUENTA' => 'Seleccione el tipo de cuenta.',
+        'TIPO_CUENTA_INVALIDO' => 'El tipo de cuenta no es válido.',
+        'CORREDOR_SOLO_MULTINIVEL' => 'Solo los usuarios de perfil MULTINIVEL tienen datos de corredor.',
+        'CORREDOR_YA_EXISTE' => 'El usuario ya tiene datos de corredor.',
+        'DOCUMENTOS_OBLIGATORIOS' => 'Suba al menos un documento del corredor (foto de la cédula u otros papeles).',
+        'DOCUMENTO_INVALIDO' => 'Uno de los documentos del corredor no se pudo guardar.',
+        'DOCUMENTO_NO_EXISTE' => 'Uno de los documentos que se quiere quitar o reemplazar ya no existe; vuelva a abrir el usuario.',
+        'PATROCINADOR_CEDULA_INVALIDA' => 'La cédula del patrocinador solo puede tener números.',
+        'PATROCINADOR_ES_EL_MISMO' => 'El corredor no puede ser su propio patrocinador.',
+        'PATROCINADOR_NO_EXISTE' => 'No hay ningún corredor registrado con la cédula del patrocinador.',
+        'PATROCINADOR_REPETIDO' => 'Hay más de un corredor con la cédula del patrocinador; revise los usuarios de esa persona.',
+        'PATROCINADOR_EN_SU_RED' => 'El patrocinador está dentro de la red de este corredor; elija otro.',
+        'CORREDOR_CON_PATROCINADOS' => 'Este corredor patrocina a otros corredores: no se le puede cambiar el perfil MULTINIVEL.',
     ];
 
     // Perfil de los usuarios de los proveedores (dropshipping): solo CRM, sin Dynamo, ligados a un proveedor del ERP.
     private const PERFIL_DROPSHIPPING = 'DROPSHIPPING';
-    private const SIN_MODULO_PROVEEDORES = 'El módulo de proveedores no está instalado en esta base de datos.';
 
-    // Resultado de moduloProveedoresInstalado() durante la petición
-    private ?bool $moduloProveedores = null;
+    // Perfil de los corredores del multinivel: solo CRM, sin Dynamo, con sus datos de corredor (multinivel.multinivel_arbol).
+    private const PERFIL_MULTINIVEL = 'MULTINIVEL';
+    // Documentos del corredor: tipos aceptados y tamaño máximo (5 MB)
+    private const DOCUMENTOS_CORREDOR_TIPOS = ['image/jpeg', 'image/png', 'application/pdf'];
+    private const DOCUMENTOS_CORREDOR_MAXIMO = 5 * 1024 * 1024;
 
     // public function __construct()
     // {
@@ -171,6 +194,21 @@ class UserController extends Controller
             return response()->json(RespuestaApi::returnResultado('error', 'No tiene permiso para crear usuarios', ''));
         }
 
+        self::leerFormularioConArchivos($request);
+
+        return $this->crearUsuario($request, true);
+    }
+
+    // El alta de un usuario (CRM y, si se pide, Dynamo). La usan Usuarios (addUser) y el registro de corredores del árbol
+    // (multinivel\UsuariosMultinivelController, que revisa su propio permiso antes). Pública para eso, SIN ruta: no
+    // revisa permisos. $devolverLista: Usuarios recibe la lista de usuarios actualizada; el árbol no.
+    public function crearUsuario(Request $request, bool $devolverLista)
+    {
+        $errorDocumentos = $this->validarDocumentosCorredor($request);
+        if ($errorDocumentos) {
+            return response()->json(RespuestaApi::returnResultado('error', $errorDocumentos, ''));
+        }
+
         // usu_alias en Dynamo es varchar(12)
         if (mb_strlen(trim((string) $request->input('usu_alias'))) > 12) {
             return response()->json(RespuestaApi::returnResultado('error', 'El usu_alias puede tener máximo 12 caracteres', ''));
@@ -184,8 +222,8 @@ class UserController extends Controller
                 return response()->json(RespuestaApi::returnResultado('error', 'Los usuarios de perfil DROPSHIPPING no se crean en Dynamo', ''));
             }
 
-            if (!$this->moduloProveedoresInstalado() && $this->esPerfilDropshipping($request->input('profile_id'))) {
-                return response()->json(RespuestaApi::returnResultado('error', self::SIN_MODULO_PROVEEDORES, ''));
+            if ($crearDynamo && $this->esPerfilMultinivel($request->input('profile_id'))) {
+                return response()->json(RespuestaApi::returnResultado('error', 'Los usuarios de perfil MULTINIVEL no se crean en Dynamo', ''));
             }
 
             // La cédula puede repetirse (2 o 3 usuarios por persona), pero tiene que ser válida.
@@ -340,7 +378,10 @@ class UserController extends Controller
                 return $avisos ? implode(' ', $avisos) : null;
             };
 
-            $aviso = DB::transaction(function () use ($request, $alias, $guardar) {
+            // Archivos de documentos ya escritos en el disco: si algo falla, se borran (la transacción no los deshace)
+            $documentosGuardados = [];
+            try {
+            $aviso = DB::transaction(function () use ($request, $alias, $guardar, &$documentosGuardados) {
                 // Si el alias ya estaba en el CRM, solo se crea en Dynamo: queda como modificación de ese usuario.
                 $idExistente = $alias->existe_crm ? $this->idUsuarioPorAlias($request->input('usu_alias')) : null;
                 $fotoAntes = $idExistente ? $this->fotoAuditoriaUsuario($idExistente) : null;
@@ -350,10 +391,21 @@ class UserController extends Controller
                 $userId = $idExistente ?? $this->idUsuarioPorAlias($request->input('usu_alias'));
                 $this->guardarProveedorUsuario($request, $userId);
 
+                // Perfil MULTINIVEL: sus datos de corredor, en la misma transacción
+                if ($this->esPerfilMultinivel($request->input('profile_id'))) {
+                    $this->registrarCorredorMultinivel($request, $userId);
+                    // Corredor nuevo: sus documentos son obligatorios (lo revisa la base)
+                    $this->guardarDocumentosCorredor($request, $userId, $documentosGuardados);
+                }
+
                 $this->registrarAuditoriaUsuario($request, $userId, $idExistente ? 'UPDATE' : 'INSERT', $fotoAntes);
 
                 return $aviso;
             });
+            } catch (\Throwable $e) {
+                $this->borrarDocumentosGuardados($documentosGuardados);
+                throw $e;
+            }
 
             // El correo sale después de guardar: si falla, el usuario ya quedó creado y solo se avisa.
             $mensaje = 'Se guardó con éxito';
@@ -366,7 +418,9 @@ class UserController extends Controller
                 }
             }
 
-            $usuarios = User::orderBy("id", "desc")->with('Departamento', 'perfil_analista', 'perfil', 'almacen', 'agencia', 'horario.chorario', 'usuario_crea_actualiza')->get();
+            $usuarios = $devolverLista
+                ? User::orderBy("id", "desc")->with('Departamento', 'perfil_analista', 'perfil', 'almacen', 'agencia', 'horario.chorario', 'usuario_crea_actualiza')->get()
+                : null;
 
             // 'aviso' va aparte para que 'data' siga siendo la lista de usuarios.
             return response()->json(RespuestaApi::returnResultado('success', $mensaje, $usuarios) + ['aviso' => $aviso]);
@@ -510,16 +564,6 @@ class UserController extends Controller
             ->exists();
     }
 
-    // Proveedores (dropshipping) vive en el esquema inventarios, que no está en todas las bases (p. ej. producción todavía
-    // no lo tiene). Sin él, Usuarios funciona igual: sin proveedor y sin el perfil DROPSHIPPING.
-    private function moduloProveedoresInstalado(): bool
-    {
-        return $this->moduloProveedores ??= (bool) DB::selectOne(
-            "SELECT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-                             WHERE n.nspname = 'inventarios' AND p.proname = 'fn_proveedor_usuario_guardar') AS ok"
-        )->ok;
-    }
-
     private function esPerfilDropshipping($profileId): bool
     {
         return DB::table('crm.profiles')
@@ -528,14 +572,184 @@ class UserController extends Controller
             ->exists();
     }
 
+    private function esPerfilMultinivel($profileId): bool
+    {
+        return DB::table('crm.profiles')
+            ->where('id', (int) $profileId)
+            ->whereRaw('upper(btrim(name)) = ?', [self::PERFIL_MULTINIVEL])
+            ->exists();
+    }
+
+    // Alta de un usuario MULTINIVEL: sus datos de corredor (bloque 'corredor' del formulario). La base valida y audita.
+    private function registrarCorredorMultinivel(Request $request, $userId): void
+    {
+        DB::selectOne('SELECT multinivel.fn_corredor_registrar(?::jsonb) AS arb_id', [json_encode([
+            'user_id' => (int) $userId,
+            'corredor' => $request->input('corredor'),
+            'auditoria' => $this->contextoAuditoriaForense($request),
+        ])]);
+    }
+
+    // Edición: se llama siempre; la base decide según el perfil ya guardado (guarda, cambia o quita los datos).
+    // Devuelve lo que hizo la base: CREADO, MODIFICADO, QUITADO o SIN_CAMBIOS.
+    private function modificarCorredorMultinivel(Request $request, $userId): string
+    {
+        return DB::selectOne('SELECT multinivel.fn_corredor_modificar(?::jsonb) AS accion', [json_encode([
+            'user_id' => (int) $userId,
+            'corredor' => $request->input('corredor'),
+            'auditoria' => $this->contextoAuditoriaForense($request),
+        ])])->accion;
+    }
+
+    // Con documentos del corredor, el formulario llega como multipart: los datos en 'datos' (JSON) y los archivos en
+    // 'documentos[]'. Aquí 'datos' vuelve a ser el request de siempre, así el resto del alta y la edición no cambia.
+    // Pública y estática para el registro de corredores del árbol (UsuariosMultinivelController). Sin 'datos' no hace nada.
+    public static function leerFormularioConArchivos(Request $request): void
+    {
+        $datos = $request->input('datos');
+        if (!is_string($datos)) {
+            return;
+        }
+        $request->request->remove('datos');
+        $request->merge(json_decode($datos, true) ?: []);
+    }
+
+    // Documentos del corredor: JPG, PNG o PDF de máximo 5 MB cada uno. Que haya al menos uno lo revisa la base.
+    private function validarDocumentosCorredor(Request $request): ?string
+    {
+        foreach (array_merge((array) $request->file('documentos', []), array_values((array) $request->file('reemplazos', []))) as $archivo) {
+            if (!$archivo || !$archivo->isValid()) {
+                return 'Uno de los documentos del corredor no se pudo subir.';
+            }
+            if (!in_array($archivo->getMimeType(), self::DOCUMENTOS_CORREDOR_TIPOS, true)) {
+                return 'El documento ' . $archivo->getClientOriginalName() . ' no es JPG, PNG ni PDF.';
+            }
+            if ($archivo->getSize() > self::DOCUMENTOS_CORREDOR_MAXIMO) {
+                return 'El documento ' . $archivo->getClientOriginalName() . ' pesa más de 5 MB.';
+            }
+        }
+
+        return null;
+    }
+
+    // Escribe los documentos en multinivel/corredores/{user_id}/ (disco NAS o local según crm.parametro 'NAS', con nombre al
+    // azar para que la ruta no se pueda adivinar) y los registra con multinivel.fn_corredor_documentos_guardar, que exige
+    // al menos uno. $guardados recibe cada archivo escrito para borrarlo si la transacción falla.
+    private function guardarDocumentosCorredor(Request $request, $userId, array &$guardados): void
+    {
+        $documentos = [];
+        foreach ((array) $request->file('documentos', []) as $archivo) {
+            $documentos[] = $this->escribirDocumento($archivo, $userId, $guardados);
+        }
+
+        DB::selectOne('SELECT multinivel.fn_corredor_documentos_guardar(?::jsonb) AS cantidad', [json_encode([
+            'user_id' => (int) $userId,
+            'documentos' => $documentos,
+            'auditoria' => $this->contextoAuditoriaForense($request),
+        ])]);
+    }
+
+    // Edición: documentos nuevos ('documentos[]'), reemplazos ('reemplazos[cdo_id]') y quitados ('documentos_quitados')
+    // con multinivel.fn_corredor_documentos_cambiar. Devuelve las rutas viejas que hay que borrar del disco al terminar.
+    private function cambiarDocumentosCorredor(Request $request, $userId, bool $exigir, array &$guardados): array
+    {
+        $nuevos = [];
+        foreach ((array) $request->file('documentos', []) as $archivo) {
+            $nuevos[] = $this->escribirDocumento($archivo, $userId, $guardados);
+        }
+        $reemplazos = [];
+        foreach ((array) $request->file('reemplazos', []) as $sdoId => $archivo) {
+            $reemplazos[] = ['cdo_id' => (int) $sdoId] + $this->escribirDocumento($archivo, $userId, $guardados);
+        }
+
+        $resultado = json_decode(DB::selectOne('SELECT multinivel.fn_corredor_documentos_cambiar(?::jsonb) AS data', [json_encode([
+            'user_id' => (int) $userId,
+            'exigir' => $exigir,
+            'nuevos' => $nuevos,
+            'reemplazos' => $reemplazos,
+            'quitados' => array_values(array_map('intval', (array) $request->input('documentos_quitados', []))),
+            'auditoria' => $this->contextoAuditoriaForense($request),
+        ])])->data);
+
+        return (array) ($resultado->rutas_borrar ?? []);
+    }
+
+    // Disco de los documentos: NAS o local según crm.parametro 'NAS', como el resto del CRM
+    private function discoDocumentos(): string
+    {
+        $parametro = DB::table('crm.parametro')
+            ->where('abreviacion', 'NAS')
+            ->first();
+
+        return ($parametro && $parametro->nas == true) ? 'nas' : 'local';
+    }
+
+    // Escribe un documento en multinivel/corredores/{user_id}/ con nombre al azar (la ruta no se puede adivinar)
+    private function escribirDocumento($archivo, $userId, array &$guardados): array
+    {
+        $disco = $this->discoDocumentos();
+        $extension = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'application/pdf' => 'pdf'][$archivo->getMimeType()];
+        $ruta = 'multinivel/corredores/' . (int) $userId . '/' . Str::uuid() . '.' . $extension;
+        if (!Storage::disk($disco)->put($ruta, file_get_contents($archivo->getRealPath()))) {
+            throw new Exception('No se pudo guardar el documento ' . $archivo->getClientOriginalName());
+        }
+        $guardados[] = [$disco, $ruta];
+
+        return ['nombre' => $archivo->getClientOriginalName(), 'ruta' => $ruta];
+    }
+
+    private function borrarDocumentosGuardados(array $guardados): void
+    {
+        foreach ($guardados as [$disco, $ruta]) {
+            try {
+                Storage::disk($disco)->delete($ruta);
+            } catch (\Throwable $th) {
+                // Si no se puede borrar, queda el archivo suelto; el error original es el que importa
+            }
+        }
+    }
+
+    // Listas del bloque de corredor (perfil MULTINIVEL): bancos y tipos de cuenta.
+    public function catalogosMultinivel()
+    {
+        if (!$this->tienePermisoUsuarios('create') && !$this->tienePermisoUsuarios('edit')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No tiene permiso para crear ni editar usuarios', ''));
+        }
+
+        try {
+            $data = json_decode(DB::selectOne('SELECT multinivel.fn_corredor_catalogos() AS data')->data);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
+        } catch (\Throwable $th) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron cargar las listas de multinivel', $th->getMessage()));
+        }
+    }
+
+    // Los datos de corredor de un usuario (edición); data = null si no tiene.
+    public function corredorDeUsuario($userId)
+    {
+        if (!$this->tienePermisoUsuarios('edit')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No tiene permiso para editar usuarios', ''));
+        }
+
+        try {
+            $data = DB::selectOne('SELECT multinivel.fn_corredor_buscar(?) AS data', [(int) $userId])->data;
+            $corredor = $data ? json_decode($data) : null;
+            // Documentos guardados, para la grilla de documentos del formulario
+            if ($corredor) {
+                $corredor->documentos = json_decode(DB::selectOne('SELECT multinivel.fn_corredor_documentos_listar(?) AS data', [(int) $userId])->data);
+            }
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $corredor));
+        } catch (\Throwable $th) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron cargar los datos de corredor del usuario', $th->getMessage()));
+        }
+    }
+
     // Proveedor del usuario (perfil DROPSHIPPING). Se llama siempre, dentro de la transacción del alta o la edición: la
     // base valida según el perfil guardado y, si ya no es DROPSHIPPING, quita el enlace. Lleva su propia auditoría.
     private function guardarProveedorUsuario(Request $request, $userId): void
     {
-        if (!$this->moduloProveedoresInstalado()) {
-            return;
-        }
-
         DB::selectOne('SELECT inventarios.fn_proveedor_usuario_guardar(?::jsonb) AS data', [json_encode([
             'user_id' => (int) $userId,
             'cli_id' => $request->filled('cli_id') ? $request->input('cli_id') : null,
@@ -554,12 +768,6 @@ class UserController extends Controller
             $pagina = max((int) $request->query('pagina', 1), 1);
             $tamanio = min(max((int) $request->query('tamanio', 10), 1), 50);
             $busqueda = trim((string) $request->query('busqueda', ''));
-
-            if (!$this->moduloProveedoresInstalado()) {
-                return response()->json(RespuestaApi::returnResultado('success', self::SIN_MODULO_PROVEEDORES, [
-                    'registros' => [], 'total' => 0, 'pagina' => $pagina, 'tamanio' => $tamanio,
-                ]));
-            }
 
             $registros = DB::select('SELECT * FROM inventarios.fn_proveedores_combo(?, ?, ?)', [$pagina, $tamanio, $busqueda]);
 
@@ -582,11 +790,6 @@ class UserController extends Controller
         }
 
         try {
-            // Sin el módulo, ningún usuario tiene proveedor
-            if (!$this->moduloProveedoresInstalado()) {
-                return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', null));
-            }
-
             $data = DB::selectOne('SELECT inventarios.fn_proveedor_usuario_buscar(?) AS data', [(int) $userId])->data;
 
             return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data ? json_decode($data) : null));
@@ -698,6 +901,19 @@ class UserController extends Controller
             return response()->json(RespuestaApi::returnResultado('error', 'No tiene permiso para editar usuarios', ''));
         }
 
+        return $this->actualizarUsuario($request, $user_id);
+    }
+
+    // La edición de Usuarios sin revisar el permiso del menú Usuarios: la usa también Editar corredor del Árbol de corredores
+    // (UsuariosMultinivelController), que revisa antes el permiso de su menú. Sin ruta propia.
+    public function actualizarUsuario(Request $request, $user_id)
+    {
+        self::leerFormularioConArchivos($request);
+        $errorDocumentos = $this->validarDocumentosCorredor($request);
+        if ($errorDocumentos) {
+            return response()->json(RespuestaApi::returnResultado('error', $errorDocumentos, ''));
+        }
+
         // usu_alias en Dynamo es varchar(12)
         $alias = trim((string) $request->input('usu_alias'));
         if (mb_strlen($alias) > 12) {
@@ -739,9 +955,8 @@ class UserController extends Controller
             if ($crearDynamo && $this->esPerfilDropshipping($request->input('profile_id'))) {
                 return response()->json(RespuestaApi::returnResultado('error', 'Los usuarios de perfil DROPSHIPPING no se crean en Dynamo', ''));
             }
-
-            if (!$this->moduloProveedoresInstalado() && $this->esPerfilDropshipping($request->input('profile_id'))) {
-                return response()->json(RespuestaApi::returnResultado('error', self::SIN_MODULO_PROVEEDORES, ''));
+            if ($crearDynamo && $this->esPerfilMultinivel($request->input('profile_id'))) {
+                return response()->json(RespuestaApi::returnResultado('error', 'Los usuarios de perfil MULTINIVEL no se crean en Dynamo', ''));
             }
             $perfilCasado = DB::table('crm.perfil_parametro')->where('profile_id', $request->input('profile_id'))->exists();
             // Igual que la pantalla de tableros: al superusuario, al propio usuario y al USUARIO GENERAL no se les quitan tableros.
@@ -884,17 +1099,34 @@ class UserController extends Controller
                 return $avisos ? implode(' ', $avisos) : null;
             };
 
-            $aviso = DB::transaction(function () use ($request, $usuario, $guardar) {
+            // Archivos de documentos ya escritos en el disco: si algo falla, se borran (la transacción no los deshace)
+            $documentosGuardados = [];
+            // Archivos viejos (quitados o reemplazados): se borran del disco solo si se guardó todo
+            $rutasBorrar = [];
+            try {
+            $aviso = DB::transaction(function () use ($request, $usuario, $guardar, &$documentosGuardados, &$rutasBorrar) {
                 $fotoAntes = $this->fotoAuditoriaUsuario($usuario->id);
 
                 $aviso = $guardar();
 
                 $this->guardarProveedorUsuario($request, $usuario->id);
 
+                // Datos de corredor: se guardan con el perfil MULTINIVEL y se quitan si ya no lo tiene
+                // Documentos del corredor (subir, reemplazar, quitar). Si con esta edición pasa a ser corredor, son obligatorios
+                $accionCorredor = $this->modificarCorredorMultinivel($request, $usuario->id);
+                if ($accionCorredor !== 'QUITADO' && $this->esPerfilMultinivel($request->input('profile_id'))) {
+                    $rutasBorrar = $this->cambiarDocumentosCorredor($request, $usuario->id, $accionCorredor === 'CREADO', $documentosGuardados);
+                }
+
                 $this->registrarAuditoriaUsuario($request, $usuario->id, 'UPDATE', $fotoAntes);
 
                 return $aviso;
             });
+            } catch (\Throwable $e) {
+                $this->borrarDocumentosGuardados($documentosGuardados);
+                throw $e;
+            }
+            $this->borrarDocumentosGuardados(array_map(fn ($ruta) => [$this->discoDocumentos(), $ruta], $rutasBorrar));
 
             // Credenciales por correo solo si cambiaron la contraseña o el alias y el usuario queda activo.
             $mensaje = 'Se actualizó con éxito';
