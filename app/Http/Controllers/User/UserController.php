@@ -70,9 +70,15 @@ class UserController extends Controller
 
     // Perfil de los usuarios de los proveedores (dropshipping): solo CRM, sin Dynamo, ligados a un proveedor del ERP.
     private const PERFIL_DROPSHIPPING = 'DROPSHIPPING';
+    private const SIN_MODULO_PROVEEDORES = 'El módulo de proveedores no está instalado en esta base de datos.';
 
     // Perfil de los corredores del multinivel: solo CRM, sin Dynamo, con sus datos de corredor (multinivel.multinivel_arbol).
     private const PERFIL_MULTINIVEL = 'MULTINIVEL';
+    private const SIN_MODULO_MULTINIVEL = 'El módulo multinivel no está instalado en esta base de datos.';
+
+    // Resultado de moduloProveedoresInstalado() y moduloMultinivelInstalado() durante la petición
+    private ?bool $moduloProveedores = null;
+    private ?bool $moduloMultinivel = null;
     // Documentos del corredor: tipos aceptados y tamaño máximo (5 MB)
     private const DOCUMENTOS_CORREDOR_TIPOS = ['image/jpeg', 'image/png', 'application/pdf'];
     private const DOCUMENTOS_CORREDOR_MAXIMO = 5 * 1024 * 1024;
@@ -224,6 +230,14 @@ class UserController extends Controller
 
             if ($crearDynamo && $this->esPerfilMultinivel($request->input('profile_id'))) {
                 return response()->json(RespuestaApi::returnResultado('error', 'Los usuarios de perfil MULTINIVEL no se crean en Dynamo', ''));
+            }
+
+            // Sin el módulo en la base, no se pueden crear usuarios de ese perfil (los demás, normal)
+            if (!$this->moduloProveedoresInstalado() && $this->esPerfilDropshipping($request->input('profile_id'))) {
+                return response()->json(RespuestaApi::returnResultado('error', self::SIN_MODULO_PROVEEDORES, ''));
+            }
+            if (!$this->moduloMultinivelInstalado() && $this->esPerfilMultinivel($request->input('profile_id'))) {
+                return response()->json(RespuestaApi::returnResultado('error', self::SIN_MODULO_MULTINIVEL, ''));
             }
 
             // La cédula puede repetirse (2 o 3 usuarios por persona), pero tiene que ser válida.
@@ -564,6 +578,29 @@ class UserController extends Controller
             ->exists();
     }
 
+    // Proveedores (dropshipping) vive en el esquema inventarios, que no está en todas las bases (p. ej. producción todavía
+    // no lo tiene). Sin él, Usuarios funciona igual: sin proveedor y sin el perfil DROPSHIPPING.
+    private function moduloProveedoresInstalado(): bool
+    {
+        return $this->moduloProveedores ??= $this->funcionExiste('inventarios', 'fn_proveedor_usuario_guardar');
+    }
+
+    // Lo mismo para multinivel (esquema multinivel): sin él, Usuarios funciona igual, sin datos ni documentos de corredor
+    // y sin crear usuarios del perfil MULTINIVEL.
+    private function moduloMultinivelInstalado(): bool
+    {
+        return $this->moduloMultinivel ??= $this->funcionExiste('multinivel', 'fn_corredor_modificar');
+    }
+
+    private function funcionExiste(string $esquema, string $funcion): bool
+    {
+        return (bool) DB::selectOne(
+            'SELECT EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                             WHERE n.nspname = ? AND p.proname = ?) AS ok',
+            [$esquema, $funcion]
+        )->ok;
+    }
+
     private function esPerfilDropshipping($profileId): bool
     {
         return DB::table('crm.profiles')
@@ -594,6 +631,11 @@ class UserController extends Controller
     // Devuelve lo que hizo la base: CREADO, MODIFICADO, QUITADO o SIN_CAMBIOS.
     private function modificarCorredorMultinivel(Request $request, $userId): string
     {
+        // Sin el módulo no hay datos de corredor que guardar
+        if (!$this->moduloMultinivelInstalado()) {
+            return 'SIN_MODULO';
+        }
+
         return DB::selectOne('SELECT multinivel.fn_corredor_modificar(?::jsonb) AS accion', [json_encode([
             'user_id' => (int) $userId,
             'corredor' => $request->input('corredor'),
@@ -736,6 +778,10 @@ class UserController extends Controller
         }
 
         try {
+            if (!$this->moduloMultinivelInstalado()) {
+                return response()->json(RespuestaApi::returnResultado('success', self::SIN_MODULO_MULTINIVEL, ['bancos' => [], 'tipos_cuenta' => []]));
+            }
+
             $data = json_decode(DB::selectOne('SELECT multinivel.fn_corredor_catalogos() AS data')->data);
 
             return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
@@ -752,6 +798,11 @@ class UserController extends Controller
         }
 
         try {
+            // Sin el módulo, ningún usuario tiene datos de corredor
+            if (!$this->moduloMultinivelInstalado()) {
+                return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', null));
+            }
+
             $data = DB::selectOne('SELECT multinivel.fn_corredor_buscar(?) AS data', [(int) $userId])->data;
             $corredor = $data ? json_decode($data) : null;
             // Documentos guardados, para la grilla de documentos del formulario
@@ -769,6 +820,10 @@ class UserController extends Controller
     // base valida según el perfil guardado y, si ya no es DROPSHIPPING, quita el enlace. Lleva su propia auditoría.
     private function guardarProveedorUsuario(Request $request, $userId): void
     {
+        if (!$this->moduloProveedoresInstalado()) {
+            return;
+        }
+
         DB::selectOne('SELECT inventarios.fn_proveedor_usuario_guardar(?::jsonb) AS data', [json_encode([
             'user_id' => (int) $userId,
             'cli_id' => $request->filled('cli_id') ? $request->input('cli_id') : null,
@@ -787,6 +842,12 @@ class UserController extends Controller
             $pagina = max((int) $request->query('pagina', 1), 1);
             $tamanio = min(max((int) $request->query('tamanio', 10), 1), 50);
             $busqueda = trim((string) $request->query('busqueda', ''));
+
+            if (!$this->moduloProveedoresInstalado()) {
+                return response()->json(RespuestaApi::returnResultado('success', self::SIN_MODULO_PROVEEDORES, [
+                    'registros' => [], 'total' => 0, 'pagina' => $pagina, 'tamanio' => $tamanio,
+                ]));
+            }
 
             $registros = DB::select('SELECT * FROM inventarios.fn_proveedores_combo(?, ?, ?)', [$pagina, $tamanio, $busqueda]);
 
@@ -809,6 +870,11 @@ class UserController extends Controller
         }
 
         try {
+            // Sin el módulo, ningún usuario tiene proveedor
+            if (!$this->moduloProveedoresInstalado()) {
+                return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', null));
+            }
+
             $data = DB::selectOne('SELECT inventarios.fn_proveedor_usuario_buscar(?) AS data', [(int) $userId])->data;
 
             return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data ? json_decode($data) : null));
@@ -977,6 +1043,10 @@ class UserController extends Controller
             if ($crearDynamo && $this->esPerfilMultinivel($request->input('profile_id'))) {
                 return response()->json(RespuestaApi::returnResultado('error', 'Los usuarios de perfil MULTINIVEL no se crean en Dynamo', ''));
             }
+
+            if (!$this->moduloProveedoresInstalado() && $this->esPerfilDropshipping($request->input('profile_id'))) {
+                return response()->json(RespuestaApi::returnResultado('error', self::SIN_MODULO_PROVEEDORES, ''));
+            }
             $perfilCasado = DB::table('crm.perfil_parametro')->where('profile_id', $request->input('profile_id'))->exists();
             // Igual que la pantalla de tableros: al superusuario, al propio usuario y al USUARIO GENERAL no se les quitan tableros.
             $tablerosSinQuitar = (int) $usuario->usu_tipo === 3 || (int) $usuario->id === (int) auth()->id()
@@ -1133,7 +1203,7 @@ class UserController extends Controller
                 // Datos de corredor: se guardan con el perfil MULTINIVEL y se quitan si ya no lo tiene
                 // Documentos del corredor (subir, reemplazar, quitar). Si con esta edición pasa a ser corredor, son obligatorios
                 $accionCorredor = $this->modificarCorredorMultinivel($request, $usuario->id);
-                if ($accionCorredor !== 'QUITADO' && $this->esPerfilMultinivel($request->input('profile_id'))) {
+                if (!in_array($accionCorredor, ['QUITADO', 'SIN_MODULO'], true) && $this->esPerfilMultinivel($request->input('profile_id'))) {
                     $rutasBorrar = $this->cambiarDocumentosCorredor($request, $usuario->id, $accionCorredor === 'CREADO', $documentosGuardados);
                 }
 
