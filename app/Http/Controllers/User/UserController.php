@@ -674,8 +674,8 @@ class UserController extends Controller
         return (array) ($resultado->rutas_borrar ?? []);
     }
 
-    // Disco de los documentos: NAS o local según crm.parametro 'NAS', como el resto del CRM
-    private function discoDocumentos(): string
+    // Disco de los documentos: NAS o local según crm.parametro 'NAS', como el resto del CRM. Ahí se guardan los nuevos.
+    public static function discoDocumentos(): string
     {
         $parametro = DB::table('crm.parametro')
             ->where('abreviacion', 'NAS')
@@ -696,6 +696,25 @@ class UserController extends Controller
         $guardados[] = [$disco, $ruta];
 
         return ['nombre' => $archivo->getClientOriginalName(), 'ruta' => $ruta];
+    }
+
+    // El disco donde está un documento ya guardado, o null si no está: el activo y, con el NAS activo, también local (los
+    // subidos antes de pasar al NAS siguen sirviendo). Como la tienda (ArchivosPaginaWeb::discoDe). Lo usa también el
+    // modal Ver del Árbol de corredores (ArbolMultinivelController::documento).
+    public static function discoDeDocumento(string $ruta): ?string
+    {
+        $discos = self::discoDocumentos() === 'nas' ? ['nas', 'local'] : ['local'];
+        foreach ($discos as $disco) {
+            try {
+                if (Storage::disk($disco)->exists($ruta)) {
+                    return $disco;
+                }
+            } catch (\Throwable $th) {
+                // Si no se puede revisar ese disco, se prueba el siguiente
+            }
+        }
+
+        return null;
     }
 
     private function borrarDocumentosGuardados(array $guardados): void
@@ -1126,7 +1145,11 @@ class UserController extends Controller
                 $this->borrarDocumentosGuardados($documentosGuardados);
                 throw $e;
             }
-            $this->borrarDocumentosGuardados(array_map(fn ($ruta) => [$this->discoDocumentos(), $ruta], $rutasBorrar));
+            // Los viejos (quitados o reemplazados) se borran del disco donde estén
+            $this->borrarDocumentosGuardados(array_values(array_filter(
+                array_map(fn ($ruta) => [self::discoDeDocumento($ruta), $ruta], $rutasBorrar),
+                fn ($par) => $par[0] !== null
+            )));
 
             // Credenciales por correo solo si cambiaron la contraseña o el alias y el usuario queda activo.
             $mensaje = 'Se actualizó con éxito';
