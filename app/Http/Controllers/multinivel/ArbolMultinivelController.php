@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\multinivel;
 
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\User\UserController;
 use App\Http\Resources\RespuestaApi;
 use App\Http\Traits\PermisoMenuTrait;
 use Illuminate\Database\QueryException;
@@ -43,8 +44,8 @@ class ArbolMultinivelController extends Controller
     public function arbol(Request $request)
     {
         try {
-            // Ver el árbol: permiso Ver (Ejecutar es el de aprobar)
-            if (!$this->tienePermiso(self::MENU, 'view')) {
+            // Ver el árbol: permiso Ejecutar (con él el menú aparece, como en todo el CRM)
+            if (!$this->tienePermiso(self::MENU, 'ejecutar')) {
                 return response()->json(RespuestaApi::returnResultado('error', 'El perfil no tiene permiso para ver el árbol de corredores.', null));
             }
 
@@ -115,10 +116,11 @@ class ArbolMultinivelController extends Controller
         }
     }
 
-    // Check de la columna Aprobado: aprueba o quita el aprobado. Permiso Ejecutar; la base revisa la red y audita.
+    // Botones Aprobar y Quitar aprobado de la fila (aprobado = true / false). Permiso Aprobar del perfil (crm.access.aprobado); la base revisa la red
+    // y audita.
     public function aprobar(Request $request)
     {
-        if (!$this->tienePermiso(self::MENU, 'ejecutar')) {
+        if (!$this->tienePermiso(self::MENU, 'aprobado')) {
             return response()->json(RespuestaApi::returnResultado('error', 'El perfil no tiene permiso para aprobar corredores.', null));
         }
 
@@ -130,7 +132,10 @@ class ArbolMultinivelController extends Controller
                 'auditoria' => $this->contextoAuditoriaForense($request),
             ])])->accion;
 
-            $mensaje = $request->boolean('aprobado') ? 'Corredor aprobado' : 'Corredor no aprobado';
+            $aprobado = $request->boolean('aprobado');
+            $mensaje = $accion === 'SIN_CAMBIOS'
+                ? ($aprobado ? 'El corredor ya estaba aprobado' : 'El corredor ya estaba sin aprobar')
+                : ($aprobado ? 'Corredor aprobado' : 'Se quitó el aprobado del corredor');
 
             return response()->json(RespuestaApi::returnResultado('success', $mensaje, ['accion' => $accion]));
         } catch (\Throwable $th) {
@@ -149,11 +154,9 @@ class ArbolMultinivelController extends Controller
         try {
             $doc = json_decode(DB::selectOne('SELECT multinivel.fn_corredor_documento_obtener(?, ?) AS data', [auth('api')->id(), (int) $cdoId])->data);
 
-            // Mismo disco donde se suben (crm.parametro 'NAS')
-            $parametro = DB::table('crm.parametro')->where('abreviacion', 'NAS')->first();
-            $disco = ($parametro && $parametro->nas == true) ? 'nas' : 'local';
-
-            if (!Storage::disk($disco)->exists($doc->ruta)) {
+            // Donde esté: el disco activo y, con el NAS activo, también local
+            $disco = UserController::discoDeDocumento($doc->ruta);
+            if ($disco === null) {
                 return response()->json(RespuestaApi::returnResultado('error', 'No se encontró el archivo del documento.', null));
             }
 
