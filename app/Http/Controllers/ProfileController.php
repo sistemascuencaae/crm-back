@@ -249,6 +249,7 @@ class ProfileController extends Controller
                         'rutaje' => 0,
                         'canal_cliente' => 0,
                         'ver_costos' => 0,
+                        'aprobado' => 0,
                         'inicio' => 0,
                         'created_at' => null,
                         'updated_at' => null,

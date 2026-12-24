@@ -5,6 +5,7 @@ namespace App\Http\Controllers\openceo;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\RespuestaApi;
 use App\Models\openceo\Bodega;
+use App\Models\openceo\DAccesoBodDestino;
 use App\Models\openceo\Usuario;
 use App\Models\User;
 use Exception;
@@ -52,7 +53,8 @@ class BodegaController extends Controller
     public function listUsuariosByBodIdDynamo($bod_id)
     {
         try {
-            $data = Bodega::where('bod_id', $bod_id)->with('usuarios')->first();
+            // usuarios = los de ORIGEN (como hoy); usuarios_destino = los de DESTINO
+            $data = Bodega::where('bod_id', $bod_id)->with('usuarios', 'usuariosDestino')->first();
 
             return response()->json(RespuestaApi::returnResultado('success', 'Se listo con exito', $data));
         } catch (Exception $e) {
@@ -151,6 +153,29 @@ class BodegaController extends Controller
         }
     }
 
+    // Por Bodegas: marca o quita el DESTINO de UN usuario en la bodega; no toca crm.users ni a los demás
+    public function editUsuBodegaDestino(Request $request)
+    {
+        try {
+            if (!$request->filled('usu_id') || !$request->filled('bod_id')) {
+                return response()->json(RespuestaApi::returnResultado('error', 'Faltan datos', ''));
+            }
+
+            if ($request->boolean('destino')) {
+                DAccesoBodDestino::firstOrCreate(
+                    ['usu_id' => $request->usu_id, 'bod_id_destino' => $request->bod_id],
+                    ['locked' => false]
+                );
+            } else {
+                DAccesoBodDestino::where('usu_id', $request->usu_id)->where('bod_id_destino', $request->bod_id)->delete();
+            }
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se guardó con éxito.', ''));
+        } catch (Exception $e) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Error', $e->getMessage()));
+        }
+    }
+
     // Por Usuarios *************************************************************************************
 
     public function listUsuariosBodegasDynamo()
@@ -178,12 +203,42 @@ class BodegaController extends Controller
         }
     }
 
+    public function listBodegasDestinoByUsuIdDynamo($usu_id)
+    {
+        try {
+            // Igual que el de origen, contra daccesobod_destino (incluye bodegas inactivas)
+            $data = DB::select("SELECT d.usu_id, b.bod_id, b.bod_nombre
+                                        FROM daccesobod_destino d
+                                        JOIN bodega b ON b.bod_id = d.bod_id_destino
+                                        WHERE d.usu_id = ?;", [$usu_id]);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con exito', $data));
+        } catch (Exception $e) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Error', $e->getMessage()));
+        }
+    }
+
     public function editBodUsuario(Request $request)
     {
         try {
             DB::transaction(function () use ($request) {
                 // Elimina los registros anteriores
                 DB::table('daccesobod')->where('usu_id', $request->usu_id)->delete();
+
+                // Destino: reemplaza los del usuario; no toca crm.users. Va antes de los return de abajo
+                if ($request->has('destinos')) {
+                    DAccesoBodDestino::where('usu_id', $request->usu_id)->delete();
+
+                    $destinos = collect($request->input('destinos', []))->pluck('bod_id')->filter()->unique();
+
+                    if ($destinos->isNotEmpty()) {
+                        DAccesoBodDestino::insert($destinos->map(fn ($bodId) => [
+                            'usu_id' => $request->usu_id,
+                            'bod_id_destino' => $bodId,
+                            'locked' => false,
+                        ])->values()->all());
+                    }
+                }
 
                 $bodegas = $request->input('bodegas', []);
 

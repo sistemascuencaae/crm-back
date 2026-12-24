@@ -40,6 +40,9 @@ class PerformanceCredito extends Model
         // 'inspeccion_informal',
         'actividad_cliente_id',
         'comportamiento_cliente_id',
+        // 24-dic-2026: rango de edad (años enteros; las dos vacías = sin límite).
+        'edad_minima',
+        'edad_maxima',
         'porcentaje_disponible',
         'plazo_maximo',
         'cupo_maximo',

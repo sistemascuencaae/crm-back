@@ -83,9 +83,11 @@ Route::group([
     Route::get('/listBodegasDynamo', [BodegaController::class, 'listBodegasDynamo']);
     Route::get('/listUsuariosByBodIdDynamo/{bod_id}', [BodegaController::class, 'listUsuariosByBodIdDynamo']);
     Route::post('/editUsuBodegas', [BodegaController::class, 'editUsuBodegas']);
+    Route::post('/editUsuBodegaDestino', [BodegaController::class, 'editUsuBodegaDestino']);
 
     Route::get('/listUsuariosBodegasDynamo', [BodegaController::class, 'listUsuariosBodegasDynamo']);
     Route::get('/listBodegasByUsuIdDynamo/{usu_id}', [BodegaController::class, 'listBodegasByUsuIdDynamo']);
+    Route::get('/listBodegasDestinoByUsuIdDynamo/{usu_id}', [BodegaController::class, 'listBodegasDestinoByUsuIdDynamo']);
     Route::post('/editBodUsuario', [BodegaController::class, 'editBodUsuario']);
 });
 

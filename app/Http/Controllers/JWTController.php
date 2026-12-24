@@ -79,7 +79,7 @@ class JWTController extends Controller
 
         // Verifica si el usuario está activo
         $user = Auth::user();
-        if (!$user || !$user->estado) {
+        if (!$user || !$user->estado || !$user->aprobado) {
             // El usuario no está activo
             return response()->json(['error' => 'El usuario NO esta activo'], 401);
         }

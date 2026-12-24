@@ -29,6 +29,7 @@ class Access extends Model
         'rutaje',
         'canal_cliente',
         'ver_costos',
+        'aprobado', // 24-dic: permiso Aprobar
         // 12-dic: acceso directo en el Inicio del perfil (solo cuenta con Ejecutar) o bloque INICIO-* marcado.
         'inicio',
     ];

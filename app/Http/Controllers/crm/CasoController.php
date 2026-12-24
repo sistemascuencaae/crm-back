@@ -2202,24 +2202,61 @@ class CasoController extends Controller
                     ->where('id', $caso_id)
                     ->value('form_id2');
 
+                // Proformas del caso: aportes, productos y proforma
+                $delete_dproforma_aporte = DB::delete("DELETE FROM ventas.dproforma_aporte where dproforma_id in (SELECT d.id FROM ventas.dproforma d inner join ventas.cproforma c on c.id = d.cproforma_id where c.caso_id = ?)", [$caso_id]);
+                $delete_dproforma = DB::delete("DELETE FROM ventas.dproforma where cproforma_id in (SELECT id FROM ventas.cproforma where caso_id = ?)", [$caso_id]);
+                $delete_cproforma = DB::delete("DELETE FROM ventas.cproforma where caso_id = ?", [$caso_id]);
+
+                // Precalifica: primero se suelta del caso, porque los dos se apuntan entre sí
+                $update_caso_precalifica = DB::update("UPDATE crm.caso SET precalifica_id = null where id = ?", [$caso_id]);
+                $delete_precalifica_motivo_rechazo = DB::delete("DELETE FROM ventas.precalifica_motivo_rechazo where precalifica_id in (SELECT id FROM ventas.precalifica where caso_id = ?)", [$caso_id]);
+                $delete_precalifica = DB::delete("DELETE FROM ventas.precalifica where caso_id = ?", [$caso_id]);
+
+                // Solicitud de crédito
                 $delete_solicitud_credito = DB::delete("DELETE FROM crm.solicitud_credito where caso_id = ?", [$caso_id]);
+                $delete_solicitudes_credito_telefonos = DB::delete("DELETE FROM crm.solicitudes_credito_telefonos where solicitud_credito_id in (SELECT id FROM crm.solicitudes_credito where caso_id = ?)", [$caso_id]);
+                $delete_solicitudes_credito_direcciones = DB::delete("DELETE FROM crm.solicitudes_credito_direcciones where solicitud_credito_id in (SELECT id FROM crm.solicitudes_credito where caso_id = ?)", [$caso_id]);
+                $delete_solicitudes_credito_referencias = DB::delete("DELETE FROM crm.solicitudes_credito_referencias where solicitud_credito_id in (SELECT id FROM crm.solicitudes_credito where caso_id = ?)", [$caso_id]);
+                $delete_solicitudes_credito = DB::delete("DELETE FROM crm.solicitudes_credito where caso_id = ?", [$caso_id]);
+
+                // Formularios
+                $delete_form_campo_valor = DB::delete("DELETE FROM crm.form_campo_valor where valor_id in (SELECT id FROM crm.form_valor where caso_id = ?)", [$caso_id]);
+                $delete_form_valor = DB::delete("DELETE FROM crm.form_valor where caso_id = ?", [$caso_id]);
+                $delete_formulario_estatico = DB::delete("DELETE FROM crm.formulario_estatico where caso_id = ?", [$caso_id]);
+
                 $delete_cliente_enrolamiento = DB::delete("DELETE FROM crm.cliente_enrolamiento where caso_id = ?", [$caso_id]);
+                $delete_temp_enrolamiento_cliente = DB::delete("DELETE FROM crm.temp_enrolamiento_cliente where caso_id = ?", [$caso_id]);
                 $delete_requerimientos_caso = DB::delete("DELETE FROM crm.requerimientos_caso where caso_id = ?", [$caso_id]);
-                $delete_galerias = DB::delete("DELETE FROM crm.galerias g WHERE g.tipo_gal_id NOT IN (10, 11) and caso_id = ?", [$caso_id]);
+                $delete_estados_formulas_respuestas = DB::delete("DELETE FROM crm.estados_formulas_respuestas where caso_id = ?", [$caso_id]);
+
+                // Las fotos de salud (10) y tutoriales (11) no se borran: solo se sueltan del caso
+                $update_galerias = DB::update("UPDATE crm.galerias SET caso_id = null where tipo_gal_id IN (10, 11) and caso_id = ?", [$caso_id]);
+                $delete_galerias = DB::delete("DELETE FROM crm.galerias where caso_id = ?", [$caso_id]);
                 $delete_archivos = DB::delete("DELETE FROM crm.archivos where caso_id = ?", [$caso_id]);
+                $delete_archivo_cliente = DB::delete("DELETE FROM crm.archivo_cliente where caso_id = ?", [$caso_id]);
                 $delete_notificaciones = DB::delete("DELETE FROM crm.notificaciones where caso_id = ?", [$caso_id]);
                 $delete_tareas = DB::delete("DELETE FROM crm.tareas where caso_id = ?", [$caso_id]);
-                $delete_tareas = DB::delete("DELETE FROM crm.tareas2 where caso_id = ?", [$caso_id]);
+                $delete_tareas2 = DB::delete("DELETE FROM crm.tareas2 where caso_id = ?", [$caso_id]);
+                $delete_actividad = DB::delete("DELETE FROM crm.actividad where caso_id = ?", [$caso_id]);
+                $delete_dtipo_actividad = DB::delete("DELETE FROM crm.dtipo_actividad where caso_id = ?", [$caso_id]);
+                $delete_gestion_caso = DB::delete("DELETE FROM crm.gestion_caso where caso_id = ?", [$caso_id]);
                 $delete_miembros = DB::delete("DELETE FROM crm.miembros where caso_id = ?", [$caso_id]);
                 $delete_comentarios = DB::delete("DELETE FROM crm.comentarios where caso_id = ?", [$caso_id]);
                 $delete_etiquetas = DB::delete("DELETE FROM crm.etiquetas where caso_id = ?", [$caso_id]);
                 $delete_nota = DB::delete("DELETE FROM crm.nota where caso_id = ?", [$caso_id]);
+
+                // Solo el enlace con la factura; la factura no se toca
+                $delete_caso_comprobante = DB::delete("DELETE FROM crm.caso_comprobante where caso_id = ?", [$caso_id]);
+
+                // La consulta al proveedor se conserva: solo se suelta del caso
+                $update_proveedor_respuestas = DB::update("UPDATE crm.proveedor_respuestas SET caso_id = null where caso_id = ?", [$caso_id]);
+
                 $delete_caso = DB::delete("DELETE FROM crm.caso where id = ?", [$caso_id]);
                 $delete_audits = DB::delete("DELETE FROM crm.audits where caso_id = ?", [$caso_id]);
                 $delete_control_tiempos_caso = DB::delete("DELETE FROM crm.control_tiempos_caso where caso_id = ?", [$caso_id]);
 
-                // Validar que form_id2 no sea nulo y no sea un ID protegido (ej. 1)
-                if ($formId2 && $formId2 != 1) {
+                // El formulario se borra si no es el protegido (1) y ningún otro caso lo usa
+                if ($formId2 && $formId2 != 1 && !DB::table('crm.caso')->where('form_id2', $formId2)->exists()) {
                     // Eliminar primero las respuestas (dform)
                     DB::table('crm.dform')->where('cform_id', $formId2)->delete();
 
