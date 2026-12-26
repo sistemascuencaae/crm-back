@@ -2483,6 +2483,7 @@ Route::group(["prefix" => "ecommerce", 'middleware' => ['jwt.auth', 'usuario.act
     Route::get('/grupoProductosPorMarca', [GrupoProductosController::class, 'productosPorMarca']);
     Route::post('/crearGrupoProductos', [GrupoProductosController::class, 'crear']);
     Route::post('/editarGrupoProductos/{id}', [GrupoProductosController::class, 'editar'])->whereNumber('id');
+    Route::post('/quitarProductoGrupoProductos/{id}', [GrupoProductosController::class, 'quitarProducto'])->whereNumber('id'); // quitar uno (con búsqueda activa)
     Route::post('/clonarGrupoProductos/{id}', [GrupoProductosController::class, 'clonar'])->whereNumber('id');
     Route::post('/eliminarGrupoProductos/{id}', [GrupoProductosController::class, 'eliminar'])->whereNumber('id');
     Route::post('/restaurarGrupoProductos/{id}', [GrupoProductosController::class, 'restaurar'])->whereNumber('id');

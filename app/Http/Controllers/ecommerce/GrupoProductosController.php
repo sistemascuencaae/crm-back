@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Controllers\paginaWeb\PaginasTiendaController;
 use App\Http\Controllers\paginaWeb\ProductosTiendaController;
 use App\Http\Resources\RespuestaApi;
+use App\Http\Traits\PermisoMenuTrait;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,6 +19,11 @@ use Illuminate\Support\Str;
 // Las reglas viven en ecommerce.fn_grupo_producto(s)_* (database/sql/grupo_productos.sql).
 class GrupoProductosController extends Controller
 {
+    use PermisoMenuTrait;
+
+    // Menú de la pantalla (crm.menu.name), para revisar el permiso del perfil.
+    private const MENU = 'GRUPOS-PRODUCTOS';
+
     private const MENSAJES_VALIDACION = [
         'integer' => 'El valor de :attribute no es válido.',
         'min' => 'El valor de :attribute no es válido.',
@@ -39,6 +45,7 @@ class GrupoProductosController extends Controller
         'GRUPO_NO_EXISTE' => 'El grupo no existe o está en la papelera.',
         'PAPELERA_GRUPO_ACTIVO' => 'No se puede eliminar porque está activo: inactívelo primero.',
         'PAPELERA_GRUPO_EN_USO' => 'No se puede eliminar porque lo usa una sección (sus productos o un enlace): quítelo de esa sección o elimine la sección primero.',
+        'PRODUCTO_NO_EN_GRUPO' => 'Ese producto ya no está en el grupo (puede que otro usuario ya lo quitó). Vuelva a cargar la lista.',
         'GRUPO_NO_EN_PAPELERA' => 'El grupo no está en la papelera (puede que otro usuario ya lo restauró).',
     ];
 
@@ -90,7 +97,9 @@ class GrupoProductosController extends Controller
     }
 
     // Un grupo con sus productos en orden (cada uno con su stock y si sigue disponible), para verlo, editarlo o clonarlo.
-    public function ver(int $id)
+    // 26-dic: GET ?busqueda= (opcional) -> solo los productos del grupo que coinciden
+    // (ecommerce.fn_grupo_producto_productos_buscar, database/sql/grupo_productos_buscar_quitar.sql).
+    public function ver(Request $request, int $id)
     {
         try {
             $grupo = DB::selectOne('SELECT * FROM ecommerce.fn_grupo_producto_ver(?)', [$id]);
@@ -99,7 +108,10 @@ class GrupoProductosController extends Controller
                 return response()->json(RespuestaApi::returnResultado('error', 'El grupo no existe.', null));
             }
 
-            $productos = DB::select('SELECT * FROM ecommerce.fn_grupo_producto_productos(?)', [$id]);
+            $busqueda = mb_substr(trim((string) $request->query('busqueda', '')), 0, 100);
+            $productos = $busqueda === ''
+                ? DB::select('SELECT * FROM ecommerce.fn_grupo_producto_productos(?)', [$id])
+                : DB::select('SELECT * FROM ecommerce.fn_grupo_producto_productos_buscar(?, ?)', [$id, $busqueda]);
 
             return response()->json(RespuestaApi::returnResultado('success', 'Grupo cargado con éxito', [
                 'grupo' => $grupo,
@@ -203,6 +215,43 @@ class GrupoProductosController extends Controller
             return response()->json(RespuestaApi::returnResultado('success', 'Grupo modificado con éxito', ['gpr_id' => $resultado->gpr_id]));
         } catch (QueryException $e) {
             return $this->errorTraducido($e, 'Error al modificar el grupo');
+        }
+    }
+
+    // 26-dic: quita UN producto del grupo sin tocar los demás -> ecommerce.fn_grupo_producto_quitar_producto. Lo usa la
+    // grilla con una búsqueda activa (no tiene la lista completa para mandarla a editar). Pide el permiso edit del menú.
+    // Body: { pro_id }
+    public function quitarProducto(Request $request, int $id)
+    {
+        if (!$this->tienePermiso(self::MENU, 'edit')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Su perfil no tiene permiso para modificar grupos.', null));
+        }
+
+        $validator = Validator::make($request->all(), [
+            'pro_id' => 'required|integer|min:1',
+        ], [
+            'pro_id.required' => 'Falta el producto a quitar.',
+            'pro_id.integer' => 'El producto a quitar no es válido.',
+            'pro_id.min' => 'El producto a quitar no es válido.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Datos inválidos: ' . $validator->errors()->first(), $validator->errors()));
+        }
+
+        try {
+            $resultado = DB::selectOne('SELECT ecommerce.fn_grupo_producto_quitar_producto(?::jsonb) AS gpr_id', [json_encode([
+                'gpr_id' => $id,
+                'pro_id' => (int) $request->input('pro_id'),
+                'auditoria' => $this->contextoAuditoriaForense($request),
+            ])]);
+
+            PaginasTiendaController::limpiarCache();
+            ProductosTiendaController::limpiarCache();
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Producto quitado del grupo', ['gpr_id' => $resultado->gpr_id]));
+        } catch (QueryException $e) {
+            return $this->errorTraducido($e, 'Error al quitar el producto del grupo');
         }
     }
 
