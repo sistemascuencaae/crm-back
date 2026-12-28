@@ -22,6 +22,8 @@ class ProveedorRespuestasController extends Controller
     private const SIN_EVALUACION = 'SIN_EVALUACION';
     private const SQL_RESULTADO = "CASE WHEN r.resultado = 'OK' AND h.proveedor = 'GARANCHECK' AND h.evaluacion IS NULL
         THEN '" . self::SIN_EVALUACION . "' ELSE r.resultado END";
+    // 28-dic: el cliente de la consulta se cruza con el del caso por los 10 primeros dígitos (cédula o su RUC).
+    private const SQL_CEDULA = 'left(btrim(r.identificacion), 10)';
 
     // Version 1.0
     // POST /api/consultas/respuestas-proveedor/resumen {desde, hasta} — por proveedor y resultado: cantidad y porcentaje
@@ -60,7 +62,8 @@ class ProveedorRespuestasController extends Controller
 
     // Version 1.0
     // POST /api/consultas/respuestas-proveedor/listar {desde, hasta, proveedor?, resultado?, buscar?, pagina, tamanio} — las
-    // consultas, de la más nueva a la más vieja, sin la respuesta cruda (va en el detalle). buscar = cédula/RUC o usuario.
+    // consultas, de la más nueva a la más vieja, sin la respuesta cruda (va en el detalle). buscar = cédula/RUC, usuario,
+    // corredor o número de caso (28-dic).
     public function listar(Request $request)
     {
         try {
@@ -84,11 +87,18 @@ class ProveedorRespuestasController extends Controller
             $buscar = trim((string) $request->input('buscar', ''));
             if ($buscar !== '') {
                 $patron = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], mb_strtoupper($buscar)) . '%';
-                $consulta->where(function ($q) use ($buscar, $patron) {
+                // 28-dic (pedido del usuario): con el número de un caso salen las consultas de su cliente.
+                $cedulaCaso = ctype_digit($buscar) && strlen($buscar) <= 9
+                    ? $this->cedula(DB::table('crm.caso')->where('id', (int) $buscar)->value('identificacion'))
+                    : '';
+                $consulta->where(function ($q) use ($buscar, $patron, $cedulaCaso) {
                     $q->where('r.identificacion', 'like', trim($buscar) . '%')
                         ->orWhereRaw("upper(coalesce(u.name, '') || ' ' || coalesce(u.surname, '')) LIKE ?", [$patron])
                         ->orWhereRaw('upper(coalesce(u.usu_alias, \'\')) LIKE ?', [$patron])
                         ->orWhereRaw('upper(coalesce(r.corredor, \'\')) LIKE ?', [$patron]);
+                    if ($cedulaCaso !== '') {
+                        $q->orWhereRaw(self::SQL_CEDULA . ' = ?', [$cedulaCaso]);
+                    }
                 });
             }
 
@@ -131,13 +141,66 @@ class ProveedorRespuestasController extends Controller
             }
 
             return response()->json(RespuestaApi::returnResultado('success', 'Se listó con éxito', $this->fila($f) + [
-                'mensaje' => $f->mensaje ?? ($f->resultado === self::SIN_EVALUACION ? 'GaranCheck respondió, pero sin la evaluación que usa la precalifica.' : null),
+                'mensaje' => $this->mensajeDetalle($f),
                 'respuesta' => $f->respuesta !== null ? json_decode($f->respuesta, true) : null,
                 'cliente_nombre' => $f->cliente_nombre,
+                'casos' => $this->casosDelCliente($f->identificacion),
+                'consultas_cliente' => $this->consultasDelCliente($f),
             ]));
         } catch (Throwable $e) {
             return response()->json(RespuestaApi::returnResultado('error', 'No se pudo cargar la consulta.', null));
         }
+    }
+
+    private function mensajeDetalle($f): ?string
+    {
+        if (!$f->sin_evaluacion) {
+            return $f->mensaje;
+        }
+
+        return $f->mensaje === null
+            ? 'GaranCheck respondió, pero sin la evaluación que usa la precalifica.'
+            : $f->mensaje . ' Tampoco devolvió la evaluación que usa la precalifica.';
+    }
+
+    private function cedula($identificacion): string
+    {
+        return mb_substr(trim((string) $identificacion), 0, 10);
+    }
+
+    // 28-dic (pedido del usuario): los casos de ese cliente que tienen consulta de calificación. Ninguna llamada guarda el
+    // caso (se consulta antes de crearlo) y dos casos del mismo cliente comparten la del mes.
+    private function casosDelCliente($identificacion): array
+    {
+        $cedula = $this->cedula($identificacion);
+        if ($cedula === '') {
+            return [];
+        }
+
+        return DB::table('crm.caso')
+            ->whereRaw('left(btrim(identificacion), 10) = ?', [$cedula])
+            ->whereNotNull('cliente_consulta_id')
+            ->whereNull('deleted_at')
+            ->orderBy('id')
+            ->pluck('id')
+            ->all();
+    }
+
+    // 28-dic: todas las llamadas de ese cliente al mismo proveedor, de la primera a la última (también las que fallaron).
+    private function consultasDelCliente($f): array
+    {
+        $cedula = $this->cedula($f->identificacion);
+        if ($cedula === '') {
+            return [];
+        }
+
+        return $this->base()
+            ->where('r.proveedor', $f->proveedor)
+            ->whereRaw(self::SQL_CEDULA . ' = ?', [$cedula])
+            ->orderBy('r.id')
+            ->get()
+            ->map(fn($c) => $this->fila($c))
+            ->all();
     }
 
     // Las respuestas con la consulta que guardó cada una (h), de donde sale si vino sin evaluación.
@@ -166,6 +229,7 @@ class ProveedorRespuestasController extends Controller
                 'r.http_status', 'r.duracion_ms', 'r.consulta_id', 'r.mensaje',
                 'r.servicio', 'r.agencia_codigo', 'r.tipo_identificacion', 'r.caso_id', 'a.nombre as agencia_nombre',
                 DB::raw(self::SQL_RESULTADO . ' as resultado'),
+                DB::raw("coalesce(h.proveedor = 'GARANCHECK' AND h.evaluacion IS NULL, false) as sin_evaluacion"),
                 DB::raw("to_char(r.created_at AT TIME ZONE 'America/Guayaquil', 'YYYY-MM-DD HH24:MI:SS') as fecha"),
                 DB::raw("nullif(trim(coalesce(u.name, '') || ' ' || coalesce(u.surname, '')), '') as usuario"),
                 DB::raw('r.respuesta IS NOT NULL as con_respuesta')
@@ -195,6 +259,7 @@ class ProveedorRespuestasController extends Controller
             'agencia_nombre' => $f->agencia_nombre,
             'tipo_identificacion' => $f->tipo_identificacion,
             'caso_id' => $f->caso_id !== null ? (int) $f->caso_id : null,
+            'sin_evaluacion' => (bool) $f->sin_evaluacion,
         ];
     }
 
