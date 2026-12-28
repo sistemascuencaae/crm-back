@@ -8,6 +8,7 @@ use App\Http\Controllers\paginaWeb\FooterTiendaController;
 use App\Http\Controllers\paginaWeb\HeaderTiendaController;
 use App\Http\Controllers\paginaWeb\PaginasTiendaController;
 use App\Http\Resources\RespuestaApi;
+use App\Http\Traits\PermisoMenuTrait;
 use App\Servicios\PaginaWeb\ArchivosPaginaWeb;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -21,6 +22,13 @@ use Illuminate\Support\Str;
 // pagina_listar.sql y pagina_clonar.sql).
 class PaginasController extends Controller
 {
+    use PermisoMenuTrait;
+
+    // 27-dic: el back vuelve a revisar el permiso del perfil en el menú PAGINAS-TIENDA antes de cada acción (crm.access),
+    // aunque el botón ya esté bloqueado en pantalla. listar no se revisa: lo usa también el selector de enlaces
+    // de Headers, Footers y otras pantallas (catalogos-enlace.service).
+    private const MENU = 'PAGINAS-TIENDA';
+
     // Código que lanza la función PG -> mensaje para el usuario.
     private const MENSAJES_ERROR = [
         'REQUIERE_USUARIO' => 'No se pudo identificar al usuario. Vuelva a iniciar sesión.',
@@ -113,8 +121,26 @@ class PaginasController extends Controller
     }
 
     // Una página con sus secciones en orden (también de la papelera), para verla, editarla o clonarla.
-    public function ver(int $id)
+    // ?busqueda= (opcional, 26-dic): solo las secciones que coinciden -> ecommerce.fn_pagina_secciones_buscar
+    // (database/sql/pagina_secciones_buscar.sql). Sin búsqueda, las de siempre.
+    public function ver(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['ejecutar'], 'Su perfil no tiene permiso para ver las páginas.')) {
+            return $sinPermiso;
+        }
+
+        $validator = Validator::make($request->all(), [
+            'busqueda' => 'nullable|string|max:100',
+        ], [
+            'busqueda.max' => 'La búsqueda no puede tener más de 100 caracteres.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(RespuestaApi::returnResultado('error', $validator->errors()->first(), null));
+        }
+
+        $busqueda = trim((string) $request->input('busqueda', ''));
+
         try {
             $resultado = DB::selectOne('SELECT ecommerce.fn_pagina_buscar(?) AS pagina', [$id]);
 
@@ -122,7 +148,9 @@ class PaginasController extends Controller
                 return response()->json(RespuestaApi::returnResultado('error', 'La página no existe.', null));
             }
 
-            $secciones = DB::select('SELECT * FROM ecommerce.fn_pagina_secciones(?)', [$id]);
+            $secciones = $busqueda === ''
+                ? DB::select('SELECT * FROM ecommerce.fn_pagina_secciones(?)', [$id])
+                : DB::select('SELECT * FROM ecommerce.fn_pagina_secciones_buscar(?, ?)', [$id, $busqueda]);
 
             return response()->json(RespuestaApi::returnResultado('success', 'Página cargada con éxito', [
                 'pagina' => json_decode($resultado->pagina),
@@ -136,6 +164,10 @@ class PaginasController extends Controller
     // Crea una página sin secciones -> ecommerce.fn_pagina_add. Body: { pag_nombre, pag_ruta, pag_descripcion?, pag_activo? }
     public function crear(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['create'], 'Su perfil no tiene permiso para agregar páginas.')) {
+            return $sinPermiso;
+        }
+
         $validator = Validator::make($request->all(), [
             'pag_nombre' => 'required|string|max:80',
             'pag_descripcion' => 'nullable|string|max:250',
@@ -165,6 +197,10 @@ class PaginasController extends Controller
     // conservan su valor. Body: { pag_nombre, pag_ruta?, pag_descripcion?, pag_activo? }
     public function editar(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para modificar páginas.')) {
+            return $sinPermiso;
+        }
+
         $validator = Validator::make($request->all(), [
             'pag_nombre' => 'required|string|max:80',
             'pag_descripcion' => 'nullable|string|max:250',
@@ -196,6 +232,10 @@ class PaginasController extends Controller
     // Body: { pag_nombre, pag_ruta, pag_descripcion?, pag_activo?, secciones?: [sec_id, ...] }
     public function clonar(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['create'], 'Su perfil no tiene permiso para agregar páginas.')) {
+            return $sinPermiso;
+        }
+
         $validator = Validator::make($request->all(), [
             'pag_nombre' => 'required|string|max:80',
             'pag_descripcion' => 'nullable|string|max:250',
@@ -229,6 +269,10 @@ class PaginasController extends Controller
     // en pag_fondo_imagen o pag_fondo_imagen_movil al guardar la página, y la dirección para verla. Body (multipart): imagen
     public function subirFondo(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit', 'create'], 'Su perfil no tiene permiso para subir el fondo de la página.')) {
+            return $sinPermiso;
+        }
+
         $error = ArchivosPaginaWeb::errorImagen($request, 'imagen');
         if ($error !== null) {
             return response()->json(RespuestaApi::returnResultado('error', $error, null));
@@ -249,6 +293,10 @@ class PaginasController extends Controller
     // A la papelera: borrado lógico -> ecommerce.fn_pagina_papelera. No se puede vaciar.
     public function eliminar(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['delete'], 'Su perfil no tiene permiso para eliminar páginas.')) {
+            return $sinPermiso;
+        }
+
         try {
             $resultado = DB::selectOne('SELECT ecommerce.fn_pagina_papelera(?::jsonb) AS pag_id', [json_encode(['pag_id' => $id, 'auditoria' => $this->contextoAuditoriaForense($request)])]);
 
@@ -264,6 +312,10 @@ class PaginasController extends Controller
     // la anterior pierde la marca. La tienda muestra la de inicio en / (sin ninguna, el inicio fijo).
     public function marcarInicio(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para cambiar la página de inicio.')) {
+            return $sinPermiso;
+        }
+
         $validator = Validator::make($request->all(), ['pag_inicio' => 'required|boolean']);
         if ($validator->fails()) {
             return response()->json(RespuestaApi::returnResultado('error', 'Indique si la página es la de inicio.', $validator->errors()));
@@ -287,6 +339,10 @@ class PaginasController extends Controller
     // Vuelve de la papelera tal como estaba -> ecommerce.fn_pagina_restaurar.
     public function restaurar(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para restaurar páginas.')) {
+            return $sinPermiso;
+        }
+
         try {
             $resultado = DB::selectOne('SELECT ecommerce.fn_pagina_restaurar(?::jsonb) AS pag_id', [json_encode(['pag_id' => $id, 'auditoria' => $this->contextoAuditoriaForense($request)])]);
 
@@ -301,6 +357,10 @@ class PaginasController extends Controller
     // Páginas en la papelera -> ecommerce.fn_pagina_papelera_paginacion.
     public function papelera(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['ejecutar'], 'Su perfil no tiene permiso para ver las páginas.')) {
+            return $sinPermiso;
+        }
+
         try {
             $pagina = max((int) $request->query('pagina', 1), 1);
             $tamanio = min(max((int) $request->query('tamanio', 20), 1), 100);
@@ -323,6 +383,10 @@ class PaginasController extends Controller
     // paginados de auditoria.logs_cambios (incluye los cambios de orden de sus secciones). GET ?pag_id=&pagina=&tamanio=&busqueda=
     public function auditoria(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['audit'], 'Su perfil no tiene permiso para ver la auditoría.')) {
+            return $sinPermiso;
+        }
+
         try {
             $pagId = (int) $request->query('pag_id', 0);
             $pagina = max((int) $request->query('pagina', 1), 1);
@@ -391,5 +455,17 @@ class PaginasController extends Controller
         HeaderTiendaController::limpiarCache();
         FooterTiendaController::limpiarCache();
         ConfiguracionTiendaController::limpiarCache();
+    }
+
+    // 27-dic: null = el perfil tiene alguno de los permisos del menú PAGINAS-TIENDA; si no, la respuesta de error.
+    private function sinPermiso(array $acciones, string $mensaje)
+    {
+        foreach ($acciones as $accion) {
+            if ($this->tienePermiso(self::MENU, $accion)) {
+                return null;
+            }
+        }
+
+        return response()->json(RespuestaApi::returnResultado('error', $mensaje, null));
     }
 }

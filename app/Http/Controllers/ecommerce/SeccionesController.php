@@ -5,6 +5,7 @@ namespace App\Http\Controllers\ecommerce;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\paginaWeb\PaginasTiendaController;
 use App\Http\Resources\RespuestaApi;
+use App\Http\Traits\PermisoMenuTrait;
 use App\Servicios\PaginaWeb\ArchivosPaginaWeb;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -20,6 +21,12 @@ use Illuminate\Support\Str;
 // contra los campos de la plantilla.
 class SeccionesController extends Controller
 {
+    use PermisoMenuTrait;
+
+    // 27-dic: el back vuelve a revisar el permiso del perfil en el menú PAGINAS-TIENDA antes de cada acción (crm.access),
+    // aunque el botón ya esté bloqueado en pantalla. 
+    private const MENU = 'PAGINAS-TIENDA';
+
     // Imágenes de las secciones: carpeta ecommerce/secciones (NAS o local); la tienda y el CRM las piden por
     // api/public/secciones/imagenes/{nombre}. En la base se guarda solo el nombre: 40 letras y números + .webp.
     // Pública: PaginasController sube aquí también la imagen de fondo de las páginas.
@@ -87,6 +94,10 @@ class SeccionesController extends Controller
     // Plantillas que se pueden elegir para una sección nueva (de sección y activas), en el orden del catálogo.
     public function plantillas()
     {
+        if ($sinPermiso = $this->sinPermiso(['ejecutar'], 'Su perfil no tiene permiso para ver las secciones.')) {
+            return $sinPermiso;
+        }
+
         try {
             $registros = DB::select('SELECT * FROM ecommerce.fn_plantilla_listar_seccion()');
 
@@ -99,6 +110,10 @@ class SeccionesController extends Controller
     // Una plantilla con todo lo necesario para armar el formulario -> ecommerce.fn_plantilla_buscar.
     public function plantilla(int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['ejecutar'], 'Su perfil no tiene permiso para ver las secciones.')) {
+            return $sinPermiso;
+        }
+
         try {
             $resultado = DB::selectOne('SELECT ecommerce.fn_plantilla_buscar(?) AS plantilla', [$id]);
 
@@ -118,6 +133,10 @@ class SeccionesController extends Controller
     // se le agrega el nombre guardado de cada imagen.
     public function ver(int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['ejecutar'], 'Su perfil no tiene permiso para ver las secciones.')) {
+            return $sinPermiso;
+        }
+
         try {
             $resultado = DB::selectOne('SELECT ecommerce.fn_seccion_buscar(?) AS seccion', [$id]);
 
@@ -143,6 +162,10 @@ class SeccionesController extends Controller
     //         elementos?: { clave_de_la_lista: [ { imagen?, imagen_movil?, gpr_id?, pro_id?, valores?: {} } ] } }
     public function crear(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['create'], 'Su perfil no tiene permiso para agregar secciones.')) {
+            return $sinPermiso;
+        }
+
         $error = $this->validarForma($request, true);
         if ($error) {
             return $error;
@@ -168,6 +191,10 @@ class SeccionesController extends Controller
     // sec_valores_tarjeta?, elementos? }
     public function editar(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para modificar secciones.')) {
+            return $sinPermiso;
+        }
+
         $error = $this->validarForma($request, false);
         if ($error) {
             return $error;
@@ -193,6 +220,10 @@ class SeccionesController extends Controller
     // TODAS las secciones de la página.
     public function ordenar(Request $request, int $pagId)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para ordenar secciones.')) {
+            return $sinPermiso;
+        }
+
         $validator = Validator::make($request->all(), [
             'secciones' => 'required|array|min:1',
             'secciones.*' => 'required|integer|min:1',
@@ -227,6 +258,10 @@ class SeccionesController extends Controller
     // revisa al guardar los cambios de la sección). Body: { sec_visible: true|false }
     public function visible(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para mostrar u ocultar secciones.')) {
+            return $sinPermiso;
+        }
+
         $validator = Validator::make($request->all(), [
             'sec_visible' => 'required|boolean',
         ], [
@@ -256,6 +291,10 @@ class SeccionesController extends Controller
     // A la papelera: borrado lógico -> ecommerce.fn_seccion_papelera. No se puede vaciar.
     public function eliminar(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['delete'], 'Su perfil no tiene permiso para eliminar secciones.')) {
+            return $sinPermiso;
+        }
+
         try {
             $resultado = DB::selectOne('SELECT ecommerce.fn_seccion_papelera(?::jsonb) AS sec_id', [json_encode(['sec_id' => $id, 'auditoria' => $this->contextoAuditoriaForense($request)])]);
 
@@ -270,6 +309,10 @@ class SeccionesController extends Controller
     // Vuelve de la papelera al final de su página -> ecommerce.fn_seccion_restaurar (revalida su contenido).
     public function restaurar(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para restaurar secciones.')) {
+            return $sinPermiso;
+        }
+
         try {
             $resultado = DB::transaction(fn() => DB::selectOne('SELECT ecommerce.fn_seccion_restaurar(?::jsonb) AS sec_id', [json_encode(['sec_id' => $id, 'auditoria' => $this->contextoAuditoriaForense($request)])]));
 
@@ -287,6 +330,10 @@ class SeccionesController extends Controller
     // (la papelera única de Páginas). GET ?pag_id=&pagina=&tamanio=&busqueda=
     public function papelera(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['ejecutar'], 'Su perfil no tiene permiso para ver las secciones.')) {
+            return $sinPermiso;
+        }
+
         try {
             $pagId = (int) $request->query('pag_id', 0);
             $pagId = $pagId > 0 ? $pagId : null;
@@ -310,6 +357,10 @@ class SeccionesController extends Controller
     // Auditoría de UNA sección (también de las de la papelera). GET ?sec_id=&pagina=&tamanio=&busqueda=
     public function auditoria(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['audit'], 'Su perfil no tiene permiso para ver la auditoría.')) {
+            return $sinPermiso;
+        }
+
         try {
             $secId = (int) $request->query('sec_id', 0);
             $pagina = max((int) $request->query('pagina', 1), 1);
@@ -341,6 +392,10 @@ class SeccionesController extends Controller
     // GET ?gpr_id=  o  ?pro_ids=1,2,3&lista_gpr_id= (el grupo de donde se eligieron esos productos)
     public function productos(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['ejecutar'], 'Su perfil no tiene permiso para ver las secciones.')) {
+            return $sinPermiso;
+        }
+
         try {
             $gprId = (int) $request->query('gpr_id', 0);
             $proIds = array_values(array_filter(array_map('intval', explode(',', (string) $request->query('pro_ids', ''))), fn ($id) => $id > 0));
@@ -365,6 +420,10 @@ class SeccionesController extends Controller
     // GET ?pro_ids=1,2,3
     public function marcasProductos(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['ejecutar'], 'Su perfil no tiene permiso para ver las secciones.')) {
+            return $sinPermiso;
+        }
+
         try {
             $proIds = array_values(array_unique(array_filter(array_map('intval', explode(',', (string) $request->query('pro_ids', ''))))));
             $marcas = $proIds ? DB::select(
@@ -384,6 +443,10 @@ class SeccionesController extends Controller
     // Body (multipart): imagen, pco_id
     public function subirImagen(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para subir imágenes.')) {
+            return $sinPermiso;
+        }
+
         $contenido = DB::selectOne('SELECT * FROM ecommerce.fn_plantilla_contenido_imagen(?)', [(int) $request->input('pco_id')]);
 
         if (!$contenido) {
@@ -643,5 +706,17 @@ class SeccionesController extends Controller
     private function arreglo(array $ids): string
     {
         return '{' . implode(',', array_map('intval', $ids)) . '}';
+    }
+
+    // 27-dic: null = el perfil tiene alguno de los permisos del menú PAGINAS-TIENDA; si no, la respuesta de error.
+    private function sinPermiso(array $acciones, string $mensaje)
+    {
+        foreach ($acciones as $accion) {
+            if ($this->tienePermiso(self::MENU, $accion)) {
+                return null;
+            }
+        }
+
+        return response()->json(RespuestaApi::returnResultado('error', $mensaje, null));
     }
 }
