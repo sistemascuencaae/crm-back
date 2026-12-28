@@ -112,6 +112,8 @@ class ConsultasController extends Controller
     // 29-oct (pedido del usuario): lo que ve el usuario cuando falla el proveedor, sin el detalle técnico. El error real se
     // busca con el código (codigoRespuesta) en la pantalla de respuestas de proveedores.
     private const MSG_PROVEEDOR_EXTERNO = 'No se pudo obtener datos del proveedor externo.';
+    // 28-dic (pedido del usuario): lo mismo en el Reintentar del caso, cuando el proveedor no contesta o da error HTTP.
+    private const MSG_PROVEEDOR_NO_RESPONDIO = 'El proveedor no respondió correctamente.';
 
     // 29-oct: id de la fila de crm.proveedor_respuestas del último fallo del proveedor en procesarConsulta (el código que
     // ve el usuario). null si el fallo no fue del proveedor o la fila no se pudo guardar.
@@ -189,7 +191,15 @@ class ConsultasController extends Controller
         $this->agenciaForzada = trim((string) $agenciaCodigo) !== '' ? trim((string) $agenciaCodigo) : null;
 
         try {
-            return $this->procesarConsulta($request, $identificacion, null, null, false, ProveedorRespuestasService::CANAL_CASO);
+            $respuesta = $this->procesarConsulta($request, $identificacion, null, null, false, ProveedorRespuestasService::CANAL_CASO);
+            $cuerpo = $respuesta->getData(true);
+            $mensaje = (string) ($cuerpo['message'] ?? '');
+            // 28-dic: sin el texto técnico (cURL, HTTP 500); el error real se busca con el Cód. en respuestas de proveedores.
+            if (($cuerpo['status'] ?? '') !== 'success' && (strpos($mensaje, 'El proveedor no respondió: ') === 0 || strpos($mensaje, 'El proveedor respondió con error HTTP ') === 0)) {
+                $respuesta->setData(['message' => self::MSG_PROVEEDOR_NO_RESPONDIO, 'data' => ['codigo_respuesta' => $this->codigoRespuesta]] + $cuerpo);
+            }
+
+            return $respuesta;
         } finally {
             $this->agenciaForzada = null;
         }
@@ -985,6 +995,12 @@ class ConsultasController extends Controller
         }
     }
 
+    // 28-dic: true si la consulta guardada es de GaranCheck y vino sin el objeto evaluacion. Sin espera (decisión del usuario).
+    private function consultaSinEvaluacion(int $idConsulta): bool
+    {
+        return DB::selectOne("SELECT 1 AS x FROM crm.cliente_historial_consultas WHERE id = ? AND proveedor = 'GARANCHECK' AND evaluacion IS NULL", [$idConsulta]) !== null;
+    }
+
     // 27-oct: candado de SESIÓN de PostgreSQL por identificación (sus 10 primeros dígitos: la cédula y su RUC son
     // la misma persona). De sesión y no de transacción porque dura mientras se espera al proveedor, y ahí no hay
     // transacción abierta. Si el candado lo tiene otra consulta, se reintenta hasta ESPERA_CANDADO_SEGUNDOS (en las
@@ -1182,6 +1198,11 @@ class ConsultasController extends Controller
         // ninguno. Con el de la agencia, un JSON de GaranCheck leído por Yupana "no tenía identidad", la consulta del mes se
         // daba por vencida y se iba al proveedor en vivo (cobraba) pese a CONSULTA-UNA-POR-MES.
         if ($idCache !== null && $this->consultaSinIdentidadVencida($this->servicioDeConsulta($idCache, $proveedor), $idCache, $identificacion, $tipoIdentificacion)) {
+            return null;
+        }
+        // 28-dic (pedido del usuario): la que GaranCheck devolvió sin evaluación no se reusa: se vuelve a consultar en ese
+        // momento. Sin calificador en la agencia no hay a quién preguntar y se reusa como antes.
+        if ($idCache !== null && $proveedor !== null && $this->consultaSinEvaluacion($idCache)) {
             return null;
         }
 

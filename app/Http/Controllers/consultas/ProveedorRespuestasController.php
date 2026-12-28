@@ -17,9 +17,15 @@ class ProveedorRespuestasController extends Controller
     private const TAMANIOS = [25, 50, 100];
     private const DIAS_MAXIMOS = 366;
 
+    // 28-dic (pedido del usuario): GaranCheck respondió bien pero sin la evaluación que usa la precalifica: no cuenta como
+    // correcta. Sale de la consulta guardada, por eso también marca las anteriores.
+    private const SIN_EVALUACION = 'SIN_EVALUACION';
+    private const SQL_RESULTADO = "CASE WHEN r.resultado = 'OK' AND h.proveedor = 'GARANCHECK' AND h.evaluacion IS NULL
+        THEN '" . self::SIN_EVALUACION . "' ELSE r.resultado END";
+
     // Version 1.0
     // POST /api/consultas/respuestas-proveedor/resumen {desde, hasta} — por proveedor y resultado: cantidad y porcentaje
-    // (crm.fn_proveedor_respuestas_resumen, días en hora de Ecuador).
+    // (días en hora de Ecuador).
     public function resumen(Request $request)
     {
         try {
@@ -28,10 +34,18 @@ class ProveedorRespuestasController extends Controller
                 return response()->json(RespuestaApi::returnResultado('error', $error, null));
             }
 
-            $filas = DB::select('SELECT proveedor, resultado, cantidad, porcentaje FROM crm.fn_proveedor_respuestas_resumen(?::date, ?::date, NULL)', [
-                $request->input('desde'),
-                $request->input('hasta'),
-            ]);
+            // QUITADO 28-dic (no distingue las que vinieron sin evaluación):
+            // $filas = DB::select('SELECT proveedor, resultado, cantidad, porcentaje FROM crm.fn_proveedor_respuestas_resumen(?::date, ?::date, NULL)', [
+            //     $request->input('desde'),
+            //     $request->input('hasta'),
+            // ]);
+            $filas = $this->enRango($this->tabla(), $request)
+                ->selectRaw('r.proveedor, ' . self::SQL_RESULTADO . ' AS resultado, count(*) AS cantidad,
+                    round(100.0 * count(*) / sum(count(*)) OVER (PARTITION BY r.proveedor), 2) AS porcentaje')
+                ->groupByRaw('1, 2')
+                ->orderByRaw('1, 3 DESC, 2')
+                ->get()
+                ->all();
 
             return response()->json(RespuestaApi::returnResultado('success', 'Se listó con éxito', array_map(fn($f) => [
                 'proveedor' => $f->proveedor,
@@ -59,15 +73,13 @@ class ProveedorRespuestasController extends Controller
             $tamanio = in_array($tamanio, self::TAMANIOS, true) ? $tamanio : 50;
             $pagina = max(1, (int) $request->input('pagina', 1));
 
-            $consulta = $this->base()
-                ->whereRaw("r.created_at >= (?::date::timestamp AT TIME ZONE 'America/Guayaquil')", [$request->input('desde')])
-                ->whereRaw("r.created_at < ((?::date + 1)::timestamp AT TIME ZONE 'America/Guayaquil')", [$request->input('hasta')]);
+            $consulta = $this->enRango($this->base(), $request);
 
             if ($request->filled('proveedor')) {
                 $consulta->where('r.proveedor', (string) $request->input('proveedor'));
             }
             if ($request->filled('resultado')) {
-                $consulta->where('r.resultado', (string) $request->input('resultado'));
+                $consulta->whereRaw(self::SQL_RESULTADO . ' = ?', [(string) $request->input('resultado')]);
             }
             $buscar = trim((string) $request->input('buscar', ''));
             if ($buscar !== '') {
@@ -119,7 +131,7 @@ class ProveedorRespuestasController extends Controller
             }
 
             return response()->json(RespuestaApi::returnResultado('success', 'Se listó con éxito', $this->fila($f) + [
-                'mensaje' => $f->mensaje,
+                'mensaje' => $f->mensaje ?? ($f->resultado === self::SIN_EVALUACION ? 'GaranCheck respondió, pero sin la evaluación que usa la precalifica.' : null),
                 'respuesta' => $f->respuesta !== null ? json_decode($f->respuesta, true) : null,
                 'cliente_nombre' => $f->cliente_nombre,
             ]));
@@ -128,17 +140,32 @@ class ProveedorRespuestasController extends Controller
         }
     }
 
+    // Las respuestas con la consulta que guardó cada una (h), de donde sale si vino sin evaluación.
+    private function tabla()
+    {
+        return DB::table('crm.proveedor_respuestas as r')
+            ->leftJoin('crm.cliente_historial_consultas as h', 'h.id', '=', 'r.consulta_id');
+    }
+
+    private function enRango($consulta, Request $request)
+    {
+        return $consulta
+            ->whereRaw("r.created_at >= (?::date::timestamp AT TIME ZONE 'America/Guayaquil')", [$request->input('desde')])
+            ->whereRaw("r.created_at < ((?::date + 1)::timestamp AT TIME ZONE 'America/Guayaquil')", [$request->input('hasta')]);
+    }
+
     private function base()
     {
         // 30-oct: también qué llamada fue (servicio: TOKEN / DATOS / PERFIL / CONSULTA), la agencia con cuyo calificador se
         // consultó, el tipo de identificación y el caso.
-        return DB::table('crm.proveedor_respuestas as r')
+        return $this->tabla()
             ->leftJoin('crm.users as u', 'u.id', '=', 'r.usu_id')
             ->leftJoin('crm.agencia as a', 'a.codigo', '=', 'r.agencia_codigo')
             ->select(
-                'r.id', 'r.proveedor', 'r.canal', 'r.identificacion', 'r.cli_id', 'r.usu_id', 'r.corredor', 'r.resultado',
+                'r.id', 'r.proveedor', 'r.canal', 'r.identificacion', 'r.cli_id', 'r.usu_id', 'r.corredor',
                 'r.http_status', 'r.duracion_ms', 'r.consulta_id', 'r.mensaje',
                 'r.servicio', 'r.agencia_codigo', 'r.tipo_identificacion', 'r.caso_id', 'a.nombre as agencia_nombre',
+                DB::raw(self::SQL_RESULTADO . ' as resultado'),
                 DB::raw("to_char(r.created_at AT TIME ZONE 'America/Guayaquil', 'YYYY-MM-DD HH24:MI:SS') as fecha"),
                 DB::raw("nullif(trim(coalesce(u.name, '') || ' ' || coalesce(u.surname, '')), '') as usuario"),
                 DB::raw('r.respuesta IS NOT NULL as con_respuesta')
