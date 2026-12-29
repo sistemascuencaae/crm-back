@@ -28,6 +28,8 @@ class Access extends Model
         'revertir',
         'rutaje',
         'canal_cliente',
+        'activo_inactivo', // 29-dic: columna Activo del listado de clientes
+        'lista_negra', // 29-dic: columna Lista negra del listado de clientes
         'ver_costos',
         'aprobado', // 24-dic: permiso Aprobar
         // 12-dic: acceso directo en el Inicio del perfil (solo cuenta con Ejecutar) o bloque INICIO-* marcado.

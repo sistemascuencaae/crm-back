@@ -4,6 +4,7 @@ namespace App\Http\Controllers\openceo;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\RespuestaApi;
+use App\Http\Traits\PermisoMenuTrait;
 use App\Servicios\ValidacionCedulaRucService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -13,6 +14,11 @@ use Illuminate\Support\Str;
 
 class ClienteController extends Controller
 {
+    use PermisoMenuTrait;
+
+    // 29-dic: menú (crm.menu.name) del que salen los permisos activo_inactivo y lista_negra
+    private const MENU_CLIENTES = 'LIST-CLIENTES-DYNAMO';
+
     public function __construct()
     {
         $this->middleware('auth:api')->except(['validarIdentificacion']);
@@ -20,6 +26,7 @@ class ClienteController extends Controller
 
     // Mensaje amigable para cada excepción que puede lanzar crm.fn_clientes_registrar
     private const MENSAJES_ERROR = [
+        'CLIENTE_CON_SALDO' => 'No se puede desactivar el cliente porque tiene saldo.',
         'REQUIERE_TIPOS_PAGO' => 'Debe registrar al menos un tipo de pago.',
         'REQUIERE_AGENTE' => 'Debe seleccionar un agente.',
         'REQUIRE_IDENTIFICACION' => 'Debe ingresar la identificación.',
@@ -62,6 +69,10 @@ class ClienteController extends Controller
         'RUTA_DUPLICADA' => 'El cliente tiene más de un rutaje registrado. Debe depurarse antes de continuar.',
         // Canal del cliente (crm.fn_cliente_registrar_canal)
         'CANAL_INVALIDO' => 'El canal no es válido o no está activo.',
+        // Activo y lista negra (crm.fn_cliente_desactivar y crm.fn_cliente_registrar_lista_negra)
+        'REQUIERE_ACTIVO' => 'Debe indicar si el cliente queda activo o inactivo.',
+        'REQUIERE_LISTA_NEGRA' => 'Debe indicar si el cliente entra o sale de la lista negra.',
+        'REQUIERE_MOTIVO_LISTA_NEGRA' => 'Debe ingresar el motivo.',
     ];
 
     // Campos que se envían tal cual a crm.fn_clientes_registrar/crm.fn_clientes_modificar como jsonb
@@ -88,7 +99,7 @@ class ClienteController extends Controller
         'cli_bloqueo',
         'cli_tarjeta',
         'cli_ilimitado',
-        'cli_activo',
+        // 'cli_activo', // DESACTIVADO 29-dic: el activo se cambia solo desde la columna del listado (desactivarCliente)
         'emp_id',
         // Flag del front: true si en esta alta/edición se consultó una fuente externa (SRI/Ecuador Legal).
         // fn_entidad_crear/modificar lo usan para sellar entidad.ent_fecha_ultima_consulta_identidad = now().
@@ -537,6 +548,13 @@ class ClienteController extends Controller
                 $registros = DB::select('SELECT * FROM crm.fn_cliente_listar_paginacion(?, ?)', [$pagina, $tamanio]);
             }
 
+            // 29-dic: todos ven si está en lista negra; el motivo viaja solo a quien tiene el permiso
+            if ($registros && property_exists($registros[0], 'lista_negra') && !$this->tienePermiso(self::MENU_CLIENTES, 'lista_negra')) {
+                foreach ($registros as $fila) {
+                    unset($fila->motivo_lista_negra);
+                }
+            }
+
             $total = $registros[0]->total_registros ?? 0;
 
             return response()->json(RespuestaApi::returnResultado('success', 'Clientes listados con éxito', [
@@ -927,6 +945,92 @@ class ClienteController extends Controller
             }
 
             return response()->json(RespuestaApi::returnResultado('error', 'Error al guardar el canal', $e->getMessage()));
+        }
+    }
+
+    // 29-dic: columna Activo del listado (activa y desactiva). La función no desactiva si el saldo es distinto de 0
+    // y registra la auditoría (módulo ACTIVO_CLIENTE).
+    public function desactivarCliente(Request $request)
+    {
+        if (!$this->tienePermiso(self::MENU_CLIENTES, 'activo_inactivo')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'El perfil no tiene permiso para activar o desactivar clientes.', null));
+        }
+
+        $validator = Validator::make($request->all(), [
+            'cli_id' => 'required|integer',
+            'cli_activo' => 'required|boolean',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(RespuestaApi::returnResultado('error', 'Validación de datos', $validator->errors()));
+        }
+
+        $activo = $request->boolean('cli_activo');
+
+        return $this->guardarEstadoCliente(
+            $request,
+            'crm.fn_cliente_desactivar',
+            ['cli_id' => (int) $request->input('cli_id'), 'cli_activo' => $activo],
+            $activo ? 'Cliente activado con éxito' : 'Cliente desactivado con éxito'
+        );
+    }
+
+    // 29-dic: columna Lista negra del listado. Poner y sacar piden motivo; audita con el módulo LISTA_NEGRA_CLIENTE.
+    public function registrarListaNegraCliente(Request $request)
+    {
+        if (!$this->tienePermiso(self::MENU_CLIENTES, 'lista_negra')) {
+            return response()->json(RespuestaApi::returnResultado('error', 'El perfil no tiene permiso para cambiar la lista negra.', null));
+        }
+
+        $validator = Validator::make($request->all(), [
+            'cli_id' => 'required|integer',
+            'lista_negra' => 'required|boolean',
+            'motivo_lista_negra' => 'required|string|max:500',
+        ], [
+            'motivo_lista_negra.required' => 'Debe ingresar el motivo.',
+            'motivo_lista_negra.max' => 'El motivo puede tener máximo 500 caracteres.',
+        ]);
+
+        if ($validator->fails()) {
+            $mensaje = $validator->errors()->first('motivo_lista_negra') ?: 'Validación de datos';
+
+            return response()->json(RespuestaApi::returnResultado('error', $mensaje, $validator->errors()));
+        }
+
+        $listaNegra = $request->boolean('lista_negra');
+
+        return $this->guardarEstadoCliente(
+            $request,
+            'crm.fn_cliente_registrar_lista_negra',
+            [
+                'cli_id' => (int) $request->input('cli_id'),
+                'lista_negra' => $listaNegra,
+                'motivo_lista_negra' => $request->input('motivo_lista_negra'),
+            ],
+            $listaNegra ? 'Cliente puesto en lista negra' : 'Cliente sacado de la lista negra'
+        );
+    }
+
+    // 29-dic: llama a la función del estado con el usuario y el contexto de auditoría. El motivo del rechazo se busca solo en
+    // el error de la base (errorInfo), no en los datos enviados.
+    private function guardarEstadoCliente(Request $request, string $funcion, array $payload, string $mensajeExito)
+    {
+        $payload['usuario_auditoria'] = $this->etiquetaUsuarioAuditoria();
+        $payload['auditoria'] = $this->contextoAuditoriaForense($request);
+
+        try {
+            DB::selectOne("SELECT {$funcion}(?::jsonb) AS estado", [json_encode($payload)]);
+
+            return response()->json(RespuestaApi::returnResultado('success', $mensajeExito, ['cli_id' => $payload['cli_id']]));
+        } catch (QueryException $e) {
+            $error = (string) ($e->errorInfo[2] ?? '');
+            foreach (self::MENSAJES_ERROR as $codigo => $mensaje) {
+                if (strpos($error, $codigo) !== false) {
+                    return response()->json(RespuestaApi::returnResultado('error', $mensaje, null));
+                }
+            }
+
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudo guardar el cambio del cliente', $e->getMessage()));
         }
     }
 

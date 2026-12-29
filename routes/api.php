@@ -1837,6 +1837,10 @@ Route::group(["prefix" => "openceo", 'middleware' => ['jwt.auth', 'usuario.activ
     Route::get('/canalesCliente/{cliId}', [Cliente2Controller::class, 'canalesCliente']);
     Route::post('/registrarCanalCliente', [Cliente2Controller::class, 'registrarCanalCliente']);
 
+    // 29-dic: ACTIVO Y LISTA NEGRA DEL CLIENTE (columnas del listado, cada una con su permiso)
+    Route::post('/desactivarCliente', [Cliente2Controller::class, 'desactivarCliente']);
+    Route::post('/registrarListaNegraCliente', [Cliente2Controller::class, 'registrarListaNegraCliente']);
+
     // DOCUMENTACIÓN CLIENTE (listar casos por agencia para reimprimir documentos)
     Route::get('/listar_casos_clientes_by_agencia', [DocumentacionClienteController::class, 'listar_casos_clientes_by_agencia']);
     Route::get('/reimprimir_solicitud_cupo', [DocumentacionClienteController::class, 'reimprimir_solicitud_cupo']);

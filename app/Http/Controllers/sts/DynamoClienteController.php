@@ -1093,7 +1093,7 @@ class DynamoClienteController extends Controller
             if ($parametro->activar == true) {
                 $base = rtrim(trim($partes[0]), '/');
             } else {
-                $base = 'http://192.168.1.142:4201';
+                $base = 'http://192.168.1.142:6581';
             }
 
             $expires = now()->addMinutes($minutos)->timestamp;
