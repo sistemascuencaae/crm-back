@@ -560,7 +560,7 @@ class GarancheckService implements ProveedorConsulta
             }
         }
 
-        return $candidatos[0] ?? 'SN';
+        return substr($candidatos[0] ?? 'SN', 0, 10);
     }
 
     // Primer valor no vacío recorriendo las fuentes en orden (cada una: cadena, lista o mapa).
