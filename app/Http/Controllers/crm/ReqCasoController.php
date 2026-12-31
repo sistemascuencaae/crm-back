@@ -658,11 +658,11 @@ class ReqCasoController extends Controller
 
             app(PrecalificaController::class)->modificarCuota($casoId, (float) $resultado['cupo'], $request);
 
-            // Las novedades de YUPANA van con las de la proforma; las de un intento anterior se quitan.
+            // Las novedades del calificador van con las de la proforma (sin su nombre); las de un intento anterior se quitan.
             $texto = (string) DB::table('crm.caso')->where('id', $casoId)->value('texto_novedad');
-            $lineas = array_filter(array_map('trim', explode("\n", $texto)), fn ($linea) => $linea !== '' && strpos($linea, 'YUPANA:') !== 0);
+            $lineas = array_filter(array_map('trim', explode("\n", $texto)), fn ($linea) => $linea !== '' && strpos($linea, 'Calificador:') !== 0);
             foreach ($resultado['novedades'] as $novedad) {
-                $lineas[] = 'YUPANA: ' . $novedad;
+                $lineas[] = 'Calificador: ' . $novedad;
             }
             DB::table('crm.caso')->where('id', $casoId)->update([
                 'tiene_novedad' => count($lineas) > 0,

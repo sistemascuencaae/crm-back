@@ -17,7 +17,8 @@ class AgenciaController extends Controller
     // función, como Clientes Dynamo); aquí se arma el jsonb y se traduce el código que levanta la función. El grid
     // de Configuración → Agencias se lista paginado (crm.fn_agencia_listar_paginacion) y el combo de calificadores
     // sale de crm.fn_agencia_proveedores_listar. Los listados viejos de los combos (usuarios, soporte) no cambian.
-    private const CAMPOS_PAYLOAD = ['codigo', 'nombre', 'estado', 'id_zona_agencia', 'consulta_proveedor', 'codigo_tienda_proveedor'];
+    // 31-dic: tc_id = los tipos de caso que muestra la agencia en Nuevo Caso.
+    private const CAMPOS_PAYLOAD = ['codigo', 'nombre', 'estado', 'id_zona_agencia', 'consulta_proveedor', 'codigo_tienda_proveedor', 'tc_id'];
 
     // Mensaje amigable para cada código que levantan crm.fn_agencia_validaciones / crm.fn_agencia_eliminar.
     private const MENSAJES_ERROR = [
@@ -29,6 +30,7 @@ class AgenciaController extends Controller
         'ESTADO_INVALIDO' => 'El estado no es válido.',
         'PROVEEDOR_INVALIDO' => 'El calificador de consulta no es válido.',
         'REQUIERE_TIENDA' => 'El código de tienda es obligatorio con Yupana.',
+        'TIPOS_CASO_INVALIDOS' => 'Los tipos de caso no son válidos.',
         'AGENCIA_NO_EXISTE' => 'La agencia no existe.',
         'AGENCIA_EN_USO' => 'La agencia tiene usuarios o casos asociados: desactívela en lugar de eliminarla.',
     ];
@@ -76,6 +78,9 @@ class AgenciaController extends Controller
             $busqueda = trim((string) $request->query('busqueda', ''));
 
             $registros = DB::select('SELECT * FROM crm.fn_agencia_listar_paginacion(?, ?, ?)', [$pagina, $tamanio, $busqueda]);
+            foreach ($registros as $registro) {
+                $registro->tc_id = $registro->tc_id ? json_decode($registro->tc_id) : [];
+            }
 
             return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', [
                 'registros' => $registros,
@@ -98,6 +103,18 @@ class AgenciaController extends Controller
             return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
         } catch (Exception $e) {
             return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron listar los calificadores', $e->getMessage()));
+        }
+    }
+
+    // 31-dic: los tipos de caso que puede elegir una agencia: los activos con «Consultar primero la cédula» y los que ya tenga.
+    public function listTiposCasoAgencia()
+    {
+        try {
+            $data = DB::select('SELECT id, etiqueta FROM crm.fn_agencia_tipos_caso_listar()');
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $data));
+        } catch (Exception $e) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron listar los tipos de caso', $e->getMessage()));
         }
     }
 

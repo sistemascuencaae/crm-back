@@ -929,6 +929,8 @@ Route::group(['prefix' => 'crm', 'middleware' => ['jwt.auth', 'usuario.activo', 
     Route::get('listTipoCasoByIdTablero/{tab_id}', [TipoCasoController::class, 'listTipoCasoByIdTablero']); // listar
     Route::get('listAllTipoCaso', [TipoCasoController::class, 'listAllTipoCaso']); // listar
     Route::get('listTipoCasoByIdTableroEstadoActivo/{tab_id}', [TipoCasoController::class, 'listTipoCasoByIdTableroEstadoActivo']); // listar
+    Route::get('listTipoCasoNuevoCaso/{tab_id}', [TipoCasoController::class, 'listTipoCasoNuevoCaso']); // 31-dic: lo que pide Nuevo Caso al abrir
+    Route::post('/listTipoCasoPorCliente', [TipoCasoController::class, 'listTipoCasoPorCliente']); // 31-dic: Nuevo Caso con «Consultar primero la cédula»
     Route::get('listTipoCasoByIdCasoId/{caso_id}', [TipoCasoController::class, 'listTipoCasoByIdCasoId']); // listar
     Route::get('listByIdTipoCasoActivo/{tc_id}', [TipoCasoController::class, 'listByIdTipoCasoActivo']); // listar
     Route::post('/editTipoCaso/{id}', [TipoCasoController::class, 'editTipoCaso']); // Edita la actividad
@@ -1769,6 +1771,7 @@ Route::group(["prefix" => "configuracion", 'middleware' => ['jwt.auth', 'usuario
     Route::get('/listAgenciasActivas2', [AgenciaController::class, 'listAgenciasActivas2']); // listar
     Route::get('/listAgenciasPaginacion', [AgenciaController::class, 'listAgenciasPaginacion']); // 30-oct: grid paginado de Configuración → Agencias
     Route::get('/listProveedoresConsulta', [AgenciaController::class, 'listProveedoresConsulta']); // 30-oct: calificadores del combo (GaranCheck, Yupana)
+    Route::get('/listTiposCasoAgencia', [AgenciaController::class, 'listTiposCasoAgencia']); // 31-dic: tipos de caso del combo de la agencia
 
     // COLORES DE CALIFICACION (30-oct, fase 3b de Yupana: Configuración → Colores de calificación, crm.fn_calificacion_color_*)
     Route::get('/listCalificacionColores', [CalificacionColorController::class, 'listCalificacionColores']); // las activas, para el kanban y el caso

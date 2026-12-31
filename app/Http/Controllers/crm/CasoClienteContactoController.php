@@ -84,7 +84,7 @@ class CasoClienteContactoController extends Controller
         }
 
         if ($resultado !== null && !$resultado['actualizado']) {
-            $resultado['mensaje'] = 'Los datos se guardaron, pero no se pudo actualizar al cliente en Yupana.'
+            $resultado['mensaje'] = 'Los datos se guardaron, pero no se pudo actualizar al cliente en el proveedor externo.'
                 . ($resultado['codigo_respuesta'] !== null ? ' Cód. ' . $resultado['codigo_respuesta'] : '');
         }
 

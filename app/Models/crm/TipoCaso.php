@@ -23,9 +23,10 @@ class TipoCaso extends Model
     // 30-oct: requiere_calificacion = el switch "Pide calificación" (los casos nuevos lo copian y muestran su calificación en el kanban)
     // 19-nov: requiere_precalifica = el switch "Pide precalifica del cliente" (los casos nuevos lo copian y se precalifican)
     // 8-dic: crear_caso_al_actualizar_cliente = el switch "Crear el caso al actualizar el cliente" (Nuevo Caso)
+    // 31-dic: consultar_cedula_primero = el switch "Consultar primero la cédula" (Nuevo Caso)
     protected $fillable = ["nombre", "estado", "form_id", "tab", "categoria_caso", "tiempo_vencimiento",
         "cotiza_contado", "cotiza_credito", "cotiza_tarjeta", "requiere_calificacion", "requiere_precalifica",
-        "crear_caso_al_actualizar_cliente"];
+        "crear_caso_al_actualizar_cliente", "consultar_cedula_primero"];
 
     protected $casts = [
         "cotiza_contado" => "boolean",
@@ -34,6 +35,7 @@ class TipoCaso extends Model
         "requiere_calificacion" => "boolean",
         "requiere_precalifica" => "boolean",
         "crear_caso_al_actualizar_cliente" => "boolean",
+        "consultar_cedula_primero" => "boolean",
     ];
 
     public function setCreatedAtAttribute($value)
