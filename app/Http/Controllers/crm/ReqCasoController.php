@@ -14,6 +14,8 @@ use App\Models\crm\credito\SolicitudCredito;
 use App\Models\crm\Galeria;
 use App\Models\crm\RequerimientoCaso;
 use App\Models\User;
+use App\Servicios\Consultas\ProveedorRespuestasService;
+use App\Servicios\Consultas\YupanaService;
 use Exception;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -594,6 +596,9 @@ class ReqCasoController extends Controller
             $audit->caso_id = $casoId;
             $audit->save();
 
+            // 30-dic: caso de YUPANA: el cliente se actualiza allá y su cupo pasa a la CUOTA.
+            $yupana = $this->solicitudYupana($request, (int) $casoId);
+
             $requerimientosCaso = RequerimientoCaso::where('caso_id', $casoId)->orderBy('id', 'asc')->get();
 
             $data = (object) [
@@ -601,6 +606,7 @@ class ReqCasoController extends Controller
                 'solicitud'    => $solicitud,
                 'telefonos'    => $telefonos,
                 'impresion_id' => $impresionId,
+                'yupana'       => $yupana,
             ];
 
             $log->logInfo(ReqCasoController::class, 'Solicitud crédito vendedor generada en el caso #' . $casoId . ', impresion_id ' . $impresionId);
@@ -610,6 +616,64 @@ class ReqCasoController extends Controller
             $log->logError(ReqCasoController::class, 'Error al generar la solicitud crédito vendedor', $e);
 
             return response()->json(RespuestaApi::returnResultado('error', $e->getMessage(), ''));
+        }
+    }
+
+    // 30-dic: después de guardar la solicitud de un caso de YUPANA: actualiza al cliente allá con lo de la ventana (la profesión es
+    // nuestro Título) y pasa su cupo a la CUOTA. Lo que falle queda como novedad del caso; nunca detiene la solicitud. null si el
+    // caso no es de YUPANA.
+    private function solicitudYupana(Request $request, int $casoId): ?array
+    {
+        try {
+            $identificacion = trim((string) DB::table('crm.caso')->where('id', $casoId)->value('identificacion'));
+            $fila = DB::selectOne('SELECT datos FROM crm.fn_cliente_buscar_por_identificacion(?, ?)', [$identificacion, strlen($identificacion) === 13 ? 2 : 1]);
+            $foto = $fila && !empty($fila->datos) ? (json_decode($fila->datos, true) ?: []) : [];
+
+            $celulares = array_filter(
+                array_merge([$foto['telefono']['tel_numero'] ?? ''], array_column((array) ($foto['telefonos_adicionales'] ?? []), 'tel_numero')),
+                fn ($numero) => preg_match('/^09\d{8}$/', trim((string) $numero)) === 1
+            );
+            $cargas = $foto['demografico']['cliane_num_cargas_familiares'] ?? null;
+            $fecha = fn ($valor) => preg_match('/^\d{4}-\d{2}-\d{2}/', (string) $valor, $m) ? $m[0] : null;
+
+            $resultado = (new YupanaService(config('services.yupana.cod_tienda')))->solicitudDelCaso($casoId, [
+                'correo' => $foto['ent_email'] ?? null,
+                'celular' => reset($celulares) ?: null,
+                'actividadOcupacion' => !empty($foto['tit_id']) ? DB::table('public.titulo')->where('tit_id', $foto['tit_id'])->value('tit_nombre') : null,
+                'cargasFamiliares' => is_numeric($cargas) ? (int) $cargas : null,
+                'fechaIngresoTrabajo' => $fecha($foto['actividad']['cliane_fecha_inicio_ingreso'] ?? null),
+            ], [
+                'generoId' => !empty($foto['demografico']['pane_id_sex'])
+                    ? DB::table('public.parametro_anexo')->where('pane_id', $foto['demografico']['pane_id_sex'])->value('pane_cod_dinardap')
+                    : null,
+                'fechaNacimiento' => $fecha($foto['ent_fechanacimiento'] ?? null),
+            ], [
+                'canal' => ProveedorRespuestasService::CANAL_SOLICITUD_CUPO,
+                'usu_id' => auth('api')->id(),
+            ]);
+
+            if ($resultado === null) {
+                return null;
+            }
+
+            app(PrecalificaController::class)->modificarCuota($casoId, (float) $resultado['cupo'], $request);
+
+            // Las novedades de YUPANA van con las de la proforma; las de un intento anterior se quitan.
+            $texto = (string) DB::table('crm.caso')->where('id', $casoId)->value('texto_novedad');
+            $lineas = array_filter(array_map('trim', explode("\n", $texto)), fn ($linea) => $linea !== '' && strpos($linea, 'YUPANA:') !== 0);
+            foreach ($resultado['novedades'] as $novedad) {
+                $lineas[] = 'YUPANA: ' . $novedad;
+            }
+            DB::table('crm.caso')->where('id', $casoId)->update([
+                'tiene_novedad' => count($lineas) > 0,
+                'texto_novedad' => $lineas ? implode("\n", $lineas) : null,
+            ]);
+
+            return ['tiene_novedad' => count($lineas) > 0];
+        } catch (\Throwable $e) {
+            (new Funciones())->logError(ReqCasoController::class, 'YUPANA en la solicitud del caso #' . $casoId, $e);
+
+            return null;
         }
     }
 

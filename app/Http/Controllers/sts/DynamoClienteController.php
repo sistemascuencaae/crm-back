@@ -4,14 +4,17 @@ namespace App\Http\Controllers\sts;
 
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\consultas\ConsultasController;
+use App\Http\Controllers\consultas\YupanaController;
 use App\Http\Controllers\varios\ConsultaIdentidadExternoController;
 use App\Http\Resources\RespuestaApi;
 use App\Models\openceo\Direccion;
 use App\Models\openceo\Telefono;
 use App\Models\sts\ClientesMultinivel;
 use App\Models\sts\ClientesMultinivelConsulta;
+use App\Models\ventas\cotizador\Precalifica;
 use App\Servicios\Consultas\ConsultasService;
 use App\Servicios\Consultas\ProveedorRespuestasService;
+use App\Servicios\Consultas\YupanaService;
 use App\Servicios\ValidacionCedulaRucService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -194,6 +197,12 @@ class DynamoClienteController extends Controller
             // consulta y se va a GaranCheck, que crea al cliente con los datos del proveedor y
             // guarda historial + resumen. El corredor solo completará email y celular al Guardar.
             // Si GaranCheck no atiende, procesarConsulta cae a Ecuador Legal / SRI ($conRespaldo).
+            // 30-dic: con la agencia MULTINIVEL en YUPANA, la consulta va por su propio camino.
+            $yupana = $this->yupanaSts();
+            if ($yupana !== null) {
+                return $this->consultarYupana($request, $yupana, $identificacion, (int) $tipoidentificacion, $corredor, $diasCorredor, $foto);
+            }
+
             $consulta = $this->registrarConsultaCorredor($corredor, $identificacion, null, false, ConsultasService::PROVEEDOR_GARANCHECK);
 
             $respuesta = app(ConsultasController::class)->procesarConsulta(
@@ -240,6 +249,8 @@ class DynamoClienteController extends Controller
                 // 'evaluacion' => $datos['data']['evaluacion'] ?? null, // DESACTIVADO 31-oct
                 // 31-oct (pedido del usuario): la calificación del calificador que respondió (evaluacionParaFormulario).
                 'evaluacion' => self::evaluacionParaFormulario($proveedorUsado, $datos['data']['evaluacion'] ?? null),
+                // 30-dic (pedido del usuario): el Precalifica con las reglas duras, como en el caso. Con el plan B no hay consulta.
+                'precalifica' => $this->precalificarCliente($request, $identificacion, $corredor, $datos['data']['id'] ?? null),
             ]));
 
             // Lógica anterior (libre / mismo corredor / otro corredor), desactivada:
@@ -290,6 +301,12 @@ class DynamoClienteController extends Controller
                 return response()->json(RespuestaApi::returnResultado('error', 'Debe consultar la identificación antes de reintentar.', null));
             }
 
+            // 30-dic: con YUPANA solo se vuelve a pedir el precalifica.
+            $yupana = $this->yupanaSts();
+            if ($yupana !== null) {
+                return $this->reintentarYupana($request, $yupana, $identificacion, $tipoidentificacion, $corredor, $foto);
+            }
+
             $respuesta = app(ConsultasController::class)->procesarConsulta(
                 $request,
                 $identificacion,
@@ -313,11 +330,180 @@ class DynamoClienteController extends Controller
                 'tipo_sujeto' => $datos['data']['tipo_sujeto'] ?? 'N',
                 'proveedor' => $proveedorUsado,
                 'evaluacion' => self::evaluacionParaFormulario($proveedorUsado, $datos['data']['evaluacion'] ?? null),
+                // 30-dic: se vuelve a precalificar con la consulta nueva; el anterior queda como no vigente.
+                'precalifica' => $this->precalificarCliente($request, $identificacion, $corredor, $datos['data']['id'] ?? null),
             ]));
         } catch (QueryException $e) {
             return $this->respuestaErrorFuncion($e, 'Error al consultar el cliente');
         } catch (Exception $e) {
             return response()->json(RespuestaApi::returnResultado('error', 'Error', $e->getMessage()));
+        }
+    }
+
+    // 30-dic: el calificador del formulario STS es el de la agencia MULTINIVEL. null = GaranCheck (el camino de siempre). El código
+    // de tienda es el de la agencia y, si no tiene, el del .env.
+    private function yupanaSts(): ?YupanaService
+    {
+        $fila = DB::selectOne('SELECT crm.fn_cliente_consultas_proveedor_decidir(NULL::bigint, ?::bigint, ?::text) AS decision', [$this->usuIdEnlace, ConsultasController::AGENCIA_STS]);
+        $decision = $fila && $fila->decision ? (json_decode($fila->decision, true) ?: []) : [];
+        if (strtoupper(trim((string) ($decision['proveedor'] ?? ''))) !== ConsultasService::PROVEEDOR_YUPANA) {
+            return null;
+        }
+
+        return new YupanaService(trim((string) ($decision['codigo_tienda'] ?? '')) ?: config('services.yupana.cod_tienda'), $decision['agencia_codigo'] ?? null);
+    }
+
+    // 30-dic: la lupa con YUPANA: crea al cliente con lo que manda y trae su precalifica (sin calificación, reglas duras ni cupo).
+    // Si no manda los datos del cliente, lo mismo que con GaranCheck: Ecuador Legal / SRI y el aviso con Reintentar.
+    private function consultarYupana(Request $request, YupanaService $yupana, string $identificacion, int $tipo, string $corredor, int $diasCorredor, ?array $foto): JsonResponse
+    {
+        $consulta = $this->registrarConsultaCorredor($corredor, $identificacion, null, false, $yupana->nombre());
+        $respuestaId = null;
+        $cliId = null;
+
+        try {
+            $precalifica = $this->precalificaYupana($yupana, $identificacion, $tipo, $corredor);
+            $respuestaId = $yupana->idUltimaRespuesta();
+            $cliId = $this->crearClienteYupana($request, $yupana, $identificacion, $tipo, $corredor, $diasCorredor, $foto, $precalifica['datos']);
+        } catch (\Throwable $e) {
+            // El detalle de cada llamada queda en crm.proveedor_respuestas.
+            Log::warning('YUPANA en el formulario STS: ' . $e->getMessage());
+        }
+
+        $proveedorUsado = $yupana->nombre();
+        if ($cliId !== null) {
+            $consulta->cli_id = $cliId;
+            $consulta->save();
+        } else {
+            $datos = app(ConsultasController::class)->altaSinCalificador($request, $identificacion, $corredor, $this->usuIdEnlace)->getData(true);
+            if (($datos['status'] ?? '') !== 'success' || empty($datos['data']['cli_id'])) {
+                return $this->errorProveedorExterno($yupana);
+            }
+            $cliId = (int) $datos['data']['cli_id'];
+            $proveedorUsado = $datos['data']['proveedor'];
+            $this->registrarConsultaCorredor($corredor, $identificacion, $cliId, false, $proveedorUsado);
+        }
+
+        return $this->respuestaYupana($request, $yupana, $identificacion, $tipo, $corredor, $cliId, $proveedorUsado, $respuestaId);
+    }
+
+    // 30-dic: el Reintentar con YUPANA: el cliente ya está creado y no cambia.
+    private function reintentarYupana(Request $request, YupanaService $yupana, string $identificacion, int $tipo, string $corredor, array $foto): JsonResponse
+    {
+        try {
+            $this->precalificaYupana($yupana, $identificacion, $tipo, $corredor);
+        } catch (\Throwable $e) {
+            Log::warning('YUPANA en el formulario STS: ' . $e->getMessage());
+
+            return $this->errorProveedorExterno($yupana);
+        }
+
+        return $this->respuestaYupana($request, $yupana, $identificacion, $tipo, $corredor, (int) $foto['cli_id'], $yupana->nombre(), $yupana->idUltimaRespuesta());
+    }
+
+    private function precalificaYupana(YupanaService $yupana, string $identificacion, int $tipo, string $corredor): array
+    {
+        return $yupana->precalifica($identificacion, [
+            'canal' => ProveedorRespuestasService::CANAL_FORMULARIO_STS,
+            'usu_id' => $this->usuIdEnlace,
+            'corredor' => $corredor,
+            'tipo_identificacion' => $tipo === 1 ? 'CEDULA' : 'RUC',
+        ]);
+    }
+
+    // El mismo alta del formulario STS con GaranCheck: una persona que ya estaba (proveedor, garante) conserva lo suyo.
+    private function crearClienteYupana(Request $request, YupanaService $yupana, string $identificacion, int $tipo, string $corredor, int $diasCorredor, ?array $foto, ?array $datosYupana): int
+    {
+        $tipoSujeto = ValidacionCedulaRucService::tipoSujetoPorIdentificacion($identificacion, $tipo) ?: 'N';
+        $datos = $yupana->extraerDatosPrecarga(['datos' => $datosYupana], $tipoSujeto) + [
+            'identificacion' => $identificacion,
+            'tipo_identificacion' => $tipo,
+            'proveedor' => $yupana->nombre(),
+            'demografico' => YupanaController::demografico($datosYupana, $tipoSujeto),
+        ];
+        $datos = ConsultasService::direccionDelCanal(ConsultasService::conNombresDeLaEntidad($datos, $foto), true);
+
+        return DB::transaction(function () use ($request, $datos, $foto, $corredor, $diasCorredor) {
+            $cliId = ConsultasService::registrarCliente($datos, $foto, ConsultasService::contextoAuditoria($request, $corredor, $this->usuIdEnlace), false, true);
+            ConsultasService::vincularCorredor($cliId, $corredor, ConsultasService::TIPO_CORREDOR_STS, $diasCorredor);
+
+            return $cliId;
+        });
+    }
+
+    // Lo que recibe el formulario con YUPANA. 'calificador' le dice a quién se consultó aunque el cliente haya salido del respaldo.
+    private function respuestaYupana(Request $request, YupanaService $yupana, string $identificacion, int $tipo, string $corredor, int $cliId, string $proveedorUsado, ?int $respuestaId): JsonResponse
+    {
+        foreach ($yupana->idsRespuestas() as $id) {
+            ProveedorRespuestasService::modificar($id, ['cli_id' => $cliId]);
+        }
+        $cliente = $this->fotoCliente($identificacion, $tipo);
+
+        return response()->json(RespuestaApi::returnResultado('success', 'Consulta realizada con éxito', [
+            'nombres' => $cliente['ent_nombres'] ?? null,
+            'apellidos' => $cliente['ent_apellidos'] ?? null,
+            'tipo_sujeto' => ValidacionCedulaRucService::tipoSujetoPorIdentificacion($identificacion, $tipo) ?: 'N',
+            'proveedor' => $proveedorUsado,
+            'calificador' => $yupana->nombre(),
+            'evaluacion' => null,
+            'precalifica' => $respuestaId !== null ? $this->precalificarCliente($request, $identificacion, $corredor, null, $respuestaId) : null,
+        ]));
+    }
+
+    private function errorProveedorExterno(YupanaService $yupana): JsonResponse
+    {
+        $codigo = $yupana->idUltimaRespuesta();
+
+        return response()->json(RespuestaApi::returnResultado('error', 'No se pudo obtener datos del proveedor externo.' . ($codigo !== null ? ' Cód. ' . $codigo : ''), null));
+    }
+
+    // 30-dic: calcula y guarda el Precalifica del cliente consultado (ventas.fn_precalifica_calcular, las mismas reglas del
+    // caso, aquí sin caso: con el corredor y su consulta) y devuelve lo guardado. $consultaId null = SIN EVALUACION.
+    // Si falla queda en el log y devuelve null: el cliente ya está creado y en el formulario solo no sale ese bloque.
+    // Con YUPANA, $respuestaId es la fila de su perfil en crm.proveedor_respuestas; no hay consulta ni Identificador.
+    private function precalificarCliente(Request $request, string $identificacion, string $corredor, ?int $consultaId, ?int $respuestaId = null): ?array
+    {
+        try {
+            $auditoria = $this->contextoAuditoria($request, $corredor)['auditoria'];
+            $payload = json_encode([
+                'identificacion' => $identificacion,
+                'corredor' => $corredor,
+                'cliente_consulta_id' => $consultaId,
+                'proveedor_respuesta_id' => $respuestaId,
+                'auditoria' => $auditoria,
+            ], JSON_UNESCAPED_UNICODE);
+
+            $fila = DB::transaction(function () use ($payload, $auditoria) {
+                // Sin JWT nadie pone el app.* que lee el trigger de la tabla: el autor es el corredor (solo en esta transacción).
+                DB::select("SELECT set_config('app.' || a.key, COALESCE(a.value, ''), true) FROM jsonb_each_text(?::jsonb) a", [json_encode($auditoria)]);
+
+                return DB::selectOne('SELECT ventas.fn_precalifica_calcular(?::jsonb) AS resultado', [$payload]);
+            });
+            $resultado = json_decode((string) $fila->resultado, true) ?: [];
+
+            if (($resultado['estado'] ?? '') !== 'OK') {
+                Log::warning('STS sin precalifica (' . $identificacion . '): ' . ($resultado['mensaje'] ?? $resultado['estado'] ?? 'sin respuesta'));
+
+                return null;
+            }
+
+            $filas = Precalifica::whereNull('caso_id')
+                ->where('es_vigente', true)
+                ->whereRaw('substring(TRIM(identificacion) from 1 for 10) = ?', [substr($identificacion, 0, 10)])
+                ->orderBy('id')
+                ->get();
+
+            // Solo lo que se muestra: ni los ids ni el corredor salen a este endpoint público.
+            return [
+                'estado' => 'OK',
+                'identificador' => $respuestaId === null ? $filas->first()->only(['profesion', 'discapacidad', 'tc_valida']) : null,
+                'filas' => $filas->map(fn ($f) => $f->only(['linea', 'perfil', 'actividad', 'comportamiento', 'plazo', 'tiene_inicial', 'aplica_credito'])
+                    + ['cuota' => (float) $f->cuota, 'porcentaje_inicial' => (float) $f->porcentaje_inicial])->all(),
+            ];
+        } catch (\Throwable $e) {
+            Log::warning('STS sin precalifica (' . $identificacion . '): ' . $e->getMessage());
+
+            return null;
         }
     }
 
@@ -627,7 +813,7 @@ class DynamoClienteController extends Controller
     // no se toca el nombre ni la dirección que trajo el proveedor.
     private function completarContactoCliente(Request $request, array $campos, array $foto, string $corredor)
     {
-        return $this->ejecutarGuardadoSinVincular($request, $corredor, 'Cliente guardado con éxito', function () use ($campos, $foto) {
+        $respuesta = $this->ejecutarGuardadoSinVincular($request, $corredor, 'Cliente guardado con éxito', function () use ($campos, $foto) {
             $payload = $this->asegurarPrincipales($foto, $campos);
 
             // El email solo se pisa si el corredor lo escribió: fn_entidad_modificar lo reescribe
@@ -642,6 +828,22 @@ class DynamoClienteController extends Controller
 
             return ['crm.fn_clientes_modificar', $payload];
         });
+
+        // 30-dic: con YUPANA, el correo y el celular también allá; si falla, el cliente ya quedó guardado aquí.
+        try {
+            $yupana = $this->yupanaSts();
+            if ($yupana !== null) {
+                $yupana->actualizarContactoSts($campos['identificacion'], $corredor, $campos['email'], $campos['telefono'], [
+                    'canal' => ProveedorRespuestasService::CANAL_FORMULARIO_STS,
+                    'usu_id' => $this->usuIdEnlace,
+                    'corredor' => $corredor,
+                ]);
+            }
+        } catch (\Throwable $e) {
+            Log::warning('YUPANA en el formulario STS: ' . $e->getMessage());
+        }
+
+        return $respuesta;
     }
 
     // Igual que ejecutarGuardado pero sin vincular: el cliente ya quedó vinculado cuando la

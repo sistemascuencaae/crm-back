@@ -28,6 +28,7 @@ class CasoConsultaGarancheckController extends Controller
         'CASO_NO_EXISTE' => 'El caso no existe.',
         'CASO_YA_CALIFICADO' => 'Este caso ya tiene calificación y no se puede cambiar.',
         'CASO_SIN_IDENTIFICACION' => 'El caso no tiene la identificación del cliente; no se puede calificar.',
+        'CASO_DE_YUPANA' => 'Este caso se precalificó con YUPANA: no se consulta a GaranCheck.',
     ];
 
     public function __construct()

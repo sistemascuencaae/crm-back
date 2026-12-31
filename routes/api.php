@@ -145,6 +145,7 @@ use App\Http\Controllers\corredores\CorredorClienteController;
 use App\Http\Controllers\varios\ConsultaIdentidadExternoController;
 use App\Http\Controllers\consultas\ConsultasController;
 use App\Http\Controllers\consultas\ProveedorRespuestasController;
+use App\Http\Controllers\consultas\YupanaController;
 use App\Http\Controllers\ParametrosController;
 use App\Http\Controllers\User\UsuarioAlmacenController;
 use App\Http\Controllers\configuracion\NotesController;
@@ -1561,6 +1562,8 @@ Route::group(["prefix" => "consultas", 'middleware' => ['jwt.auth', 'usuario.act
     Route::get('/cliente/cache/{identificacion}', [ConsultasController::class, 'cacheCliente'])->middleware('throttle:60,1,consultas-cliente-cache');
     // 30-oct: el contacto + dirección del modal del campo IDENTIFICACION CLIENTE PROVEEDOR (Nuevo Caso).
     Route::post('/cliente/contacto', [ConsultasController::class, 'guardarContactoCliente'])->middleware('throttle:60,1,consultas-cliente-contacto');
+    // 30-dic: el precalifica de YUPANA solo con la cédula (campo IDENTIFICACION CLIENTE YUPANA); no crea ni modifica al cliente.
+    Route::post('/yupana/precalifica', [YupanaController::class, 'precalifica'])->middleware('throttle:20,1,consultas-yupana');
     // 29-oct: pantalla de respuestas de proveedores (demo): solo lee crm.proveedor_respuestas.
     Route::post('/respuestas-proveedor/resumen', [ProveedorRespuestasController::class, 'resumen']);
     Route::post('/respuestas-proveedor/listar', [ProveedorRespuestasController::class, 'listar']);

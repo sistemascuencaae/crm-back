@@ -131,6 +131,12 @@ class ConsultasController extends Controller
     // (crm.caso.codigo_agencia); null = la del usuario que consulta (la lupa de Nuevo Caso, el STS).
     private ?string $agenciaForzada = null;
 
+    // 30-dic: el formulario STS va siempre con el calificador de esta agencia.
+    public const AGENCIA_STS = 'MULTINIVEL';
+
+    // 30-dic: solo el respaldo (Ecuador Legal / SRI), sin consultar a ningún calificador (altaSinCalificador).
+    private bool $sinCalificador = false;
+
     // 27-oct: en un error del canal del CRM el navegador solo recibe un mensaje CONOCIDO: los de esta clase, los de
     // MENSAJES_ERROR y los de GarancheckService que no traen texto interno. Cualquier otro (el cURL con la URL del
     // proveedor, el archivo y la línea de una excepción de PHP...) se cambia por MSG_ERROR_CONSULTA.
@@ -446,6 +452,9 @@ class ConsultasController extends Controller
 
             // 30-oct: el calificador lo decide la agencia (crm.fn_cliente_consultas_proveedor_decidir): el cliente del
             // multinivel va con el de MULTINIVEL; si no, con el de la agencia del usuario. null = la agencia no tiene.
+            if ($canal === ProveedorRespuestasService::CANAL_FORMULARIO_STS) {
+                $this->agenciaForzada = self::AGENCIA_STS;
+            }
             $proveedor = $this->proveedorConsulta($cliId, (int) $usuarioId);
             $contexto = ConsultasService::contextoAuditoria($request, $corredor, $usuId);
             $base = [
@@ -913,9 +922,26 @@ class ConsultasController extends Controller
     {
         $fila = DB::selectOne('SELECT crm.fn_cliente_consultas_proveedor_decidir(?, ?, ?::text) AS decision', [$cliId, $usuarioId, $this->agenciaForzada]);
         $this->decisionProveedor = $fila && $fila->decision ? (json_decode($fila->decision, true) ?: []) : [];
-        $this->proveedorUsado = $this->servicioPorNombre($this->decisionProveedor['proveedor'] ?? null);
+        // $this->proveedorUsado = $this->servicioPorNombre($this->decisionProveedor['proveedor'] ?? null); // QUITADO 30-dic
+        // 30-dic: por aquí solo se consulta a GaranCheck, aunque la agencia diga YUPANA: YUPANA tiene su propio campo
+        // (YupanaController) y en el formulario STS su propio camino (DynamoClienteController).
+        $nombre = strtoupper(trim((string) ($this->decisionProveedor['proveedor'] ?? '')));
+        $this->proveedorUsado = $this->sinCalificador ? null
+            : $this->servicioPorNombre($nombre === ConsultasService::PROVEEDOR_YUPANA ? ConsultasService::PROVEEDOR_GARANCHECK : $nombre);
 
         return $this->proveedorUsado;
+    }
+
+    // 30-dic: YUPANA no respondió en el formulario STS: el cliente se crea con Ecuador Legal / SRI, igual que cuando GaranCheck
+    // no responde, y no se consulta a GaranCheck.
+    public function altaSinCalificador(Request $request, string $identificacion, string $corredor, ?int $usuId): JsonResponse
+    {
+        $this->sinCalificador = true;
+        try {
+            return $this->procesarConsulta($request, $identificacion, $corredor, $usuId, true, ProveedorRespuestasService::CANAL_FORMULARIO_STS);
+        } finally {
+            $this->sinCalificador = false;
+        }
     }
 
     // El servicio de un calificador por su nombre (GARANCHECK, YUPANA); null si no hay o no se conoce. Yupana necesita el

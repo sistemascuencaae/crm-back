@@ -20,8 +20,22 @@ class ProveedorRespuestasController extends Controller
     // 28-dic (pedido del usuario): GaranCheck respondió bien pero sin la evaluación que usa la precalifica: no cuenta como
     // correcta. Sale de la consulta guardada, por eso también marca las anteriores.
     private const SIN_EVALUACION = 'SIN_EVALUACION';
+    // private const SQL_RESULTADO = "CASE WHEN r.resultado = 'OK' AND h.proveedor = 'GARANCHECK' AND h.evaluacion IS NULL
+    //     THEN '" . self::SIN_EVALUACION . "' ELSE r.resultado END"; // QUITADO 30-dic
+    // 30-dic: YUPANA respondió bien pero le falta algo: el perfil sin líneas (o una sin resultado), el cupo sin estado o los
+    // datos sin el cliente. Solo las que tienen su respuesta guardada; un rechazo cuenta como correcta.
+    private const INCOMPLETA = 'INCOMPLETA';
+    private const SQL_YUPANA = "(CASE WHEN jsonb_typeof(r.respuesta -> 'data') = 'array' THEN r.respuesta -> 'data' ELSE '[]'::jsonb END)";
     private const SQL_RESULTADO = "CASE WHEN r.resultado = 'OK' AND h.proveedor = 'GARANCHECK' AND h.evaluacion IS NULL
-        THEN '" . self::SIN_EVALUACION . "' ELSE r.resultado END";
+        THEN '" . self::SIN_EVALUACION . "'
+        WHEN r.resultado = 'OK' AND r.proveedor = 'YUPANA' AND r.http_status = 200 AND r.respuesta IS NOT NULL AND CASE r.servicio
+            WHEN 'PERFIL' THEN jsonb_array_length(" . self::SQL_YUPANA . ") = 0
+                OR EXISTS (SELECT 1 FROM jsonb_array_elements(" . self::SQL_YUPANA . ") AS l(linea) WHERE l.linea ->> 'flujoFinal' IS NULL)
+            WHEN 'CUPO' THEN " . self::SQL_YUPANA . " -> 0 ->> 'estadoCupo' IS NULL
+            WHEN 'DATOS' THEN upper(" . self::SQL_YUPANA . " -> 0 ->> 'estado') IS DISTINCT FROM 'EXISTE'
+                OR concat(" . self::SQL_YUPANA . " -> 0 ->> 'primerNombre', " . self::SQL_YUPANA . " -> 0 ->> 'primerApellido') = ''
+            ELSE false END
+        THEN '" . self::INCOMPLETA . "' ELSE r.resultado END";
     // 28-dic: el cliente de la consulta se cruza con el del caso por los 10 primeros dígitos (cédula o su RUC).
     private const SQL_CEDULA = 'left(btrim(r.identificacion), 10)';
 

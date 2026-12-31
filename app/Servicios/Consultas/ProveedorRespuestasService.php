@@ -28,6 +28,8 @@ class ProveedorRespuestasService
     public const CANAL_API_STS = 'API_STS';
     // 30-oct (fase 3b): el botón Calificar / Reintentar de la cabecera del caso.
     public const CANAL_CASO = 'CASO';
+    // 30-dic: al guardar la SOLICITUD DE CUPO de un caso de YUPANA (datos, actualizar y cupo).
+    public const CANAL_SOLICITUD_CUPO = 'SOLICITUD_CUPO';
     public const CANAL_CRM = 'CRM';
     public const CANAL_PAGINA_WEB = 'PAGINA_WEB';
 
@@ -67,7 +69,7 @@ class ProveedorRespuestasService
         }
     }
 
-    // Completa una fila ya registrada: solo las llaves de $cambios (resultado, mensaje, respuesta, cli_id, consulta_id).
+    // Completa una fila ya registrada: solo las llaves de $cambios (resultado, mensaje, respuesta, cli_id, consulta_id, caso_id).
     public static function modificar(?int $id, array $cambios): void
     {
         if ($id === null) {
@@ -94,6 +96,36 @@ class ProveedorRespuestasService
         } catch (Throwable $e) {
             Log::warning('No se actualizó la respuesta del proveedor ' . $id . ': ' . $e->getMessage());
         }
+    }
+
+    // 30-dic: pone el caso a las respuestas de la lupa con las que nació. Solo las que no tienen caso y son de ese proveedor y
+    // de esa persona (10 primeros dígitos). Devuelve cuántas quedaron. Nunca rompe el alta del caso.
+    public static function vincularCaso($ids, int $casoId, ?string $identificacion, string $proveedor): int
+    {
+        $ids = array_values(array_unique(array_filter(array_map(fn($id) => is_numeric($id) ? (int) $id : 0, (array) $ids))));
+        $cedula = mb_substr(trim((string) $identificacion), 0, 10);
+        if (!$ids || $cedula === '') {
+            return 0;
+        }
+
+        try {
+            $filas = DB::transaction(fn() => DB::table('crm.proveedor_respuestas')
+                ->whereIn('id', array_slice($ids, 0, 20))
+                ->where('proveedor', $proveedor)
+                ->whereNull('caso_id')
+                ->whereRaw('left(btrim(identificacion), 10) = ?', [$cedula])
+                ->pluck('id'));
+        } catch (Throwable $e) {
+            Log::warning('No se vincularon las respuestas del proveedor con el caso ' . $casoId . ': ' . $e->getMessage());
+
+            return 0;
+        }
+
+        foreach ($filas as $id) {
+            self::modificar((int) $id, ['caso_id' => $casoId]);
+        }
+
+        return count($filas);
     }
 
     // El cuerpo como lo guarda la columna jsonb: un arreglo tal cual; un texto JSON decodificado; cualquier otro texto,

@@ -2,8 +2,11 @@
 
 namespace App\Servicios\Consultas;
 
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
@@ -24,12 +27,18 @@ class YupanaService implements ProveedorConsulta
     private const SERVICIO_TOKEN = 'TOKEN';
     private const SERVICIO_DATOS = 'DATOS';
     private const SERVICIO_PERFIL = 'PERFIL';
+    private const SERVICIO_CUPO = 'CUPO';
+    private const SERVICIO_ACTUALIZAR = 'ACTUALIZAR';
 
     // Ruta y eventType de cada llamada (el resto del sobre sale del .env).
     private const RUTA_DATOS = '/customer/datos-cliente-completa';
     private const EVENTO_DATOS = 'obtenerDatosCliente';
     private const RUTA_PERFIL = '/profile/perfil-cliente';
     private const EVENTO_PERFIL = 'perfilCliente';
+    private const RUTA_CUPO = '/credit/consulta-cupo';
+    private const EVENTO_CUPO = 'consultaCupo';
+    private const RUTA_ACTUALIZAR = '/customer/actualizar-datos-cliente';
+    private const EVENTO_ACTUALIZAR = 'actualizarDatosCliente';
 
     // 06-nov (pedido del usuario: "si Yupana rechaza debe decir RECHAZADO en el caso, sin Reintentar"): los HTTP 422 del perfil que
     // son un rechazo directo (type = .../problems/<tipo>, guía en PDF). Cualquier otro error, incluso otro 422, es falla: queda sin
@@ -47,6 +56,12 @@ class YupanaService implements ProveedorConsulta
 
     // El id de crm.proveedor_respuestas de la llamada principal (DATOS; o la que falló), el "Cód. N" del aviso.
     private ?int $idRespuesta = null;
+
+    // 30-dic: la última llamada se quedó sin respuesta (red o tiempo): no se insiste con las siguientes.
+    private bool $sinRespuesta = false;
+
+    // 30-dic: los ids de crm.proveedor_respuestas de todas las llamadas, para vincularlas al caso.
+    private array $idsRespuestas = [];
 
     public function __construct(?string $codigoTienda = null, ?string $agenciaCodigo = null)
     {
@@ -67,6 +82,11 @@ class YupanaService implements ProveedorConsulta
     public function idUltimaRespuesta(): ?int
     {
         return $this->idRespuesta;
+    }
+
+    public function idsRespuestas(): array
+    {
+        return $this->idsRespuestas;
     }
 
     // La consulta pagada: datos + perfil. Lanza si no hay configuración, si no se consigue el token o si los DATOS fallan
@@ -249,7 +269,8 @@ class YupanaService implements ProveedorConsulta
 
     // Una llamada al servicio con el sobre del contrato: token de la caché (o nuevo), POST, y con un 401 un token nuevo y
     // un solo reintento. Registra su fila y devuelve data[0]. Lanza RuntimeException con el mensaje para el usuario.
-    private function llamar(string $servicio, string $ruta, string $evento, array $data, array $fila, array $config): array
+    // 30-dic: con $todas devuelve la lista completa de data (el perfil v2 trae una por línea).
+    private function llamar(string $servicio, string $ruta, string $evento, array $data, array $fila, array $config, bool $todas = false): array
     {
         $filaServicio = ['servicio' => $servicio] + $fila;
         $inicio = microtime(true);
@@ -273,6 +294,7 @@ class YupanaService implements ProveedorConsulta
             }
         } catch (Throwable $e) {
             $this->registrar($filaServicio, ProveedorRespuestasService::SIN_RESPUESTA, $inicio, $e->getMessage());
+            $this->sinRespuesta = true;
             throw new RuntimeException('El proveedor no respondió: ' . $e->getMessage());
         }
 
@@ -283,13 +305,19 @@ class YupanaService implements ProveedorConsulta
         if ($rechazo !== null) {
             $this->registrar($filaServicio, ProveedorRespuestasService::OK, $inicio, 'Rechazado: ' . $rechazo['rechazo']['tipo'], $response->status(), $response->body());
 
-            return $rechazo;
+            return $todas ? [$rechazo] : $rechazo;
         }
 
         if (!$response->successful()) {
             $detalle = is_array($json) ? trim((string) ($json['detail'] ?? $json['title'] ?? '')) : '';
-            $this->registrar($filaServicio, ProveedorRespuestasService::ERROR_HTTP, $inicio,
-                'HTTP ' . $response->status() . ($detalle !== '' ? ': ' . $detalle : ''), $response->status(), $response->body());
+            $this->registrar(
+                $filaServicio,
+                ProveedorRespuestasService::ERROR_HTTP,
+                $inicio,
+                'HTTP ' . $response->status() . ($detalle !== '' ? ': ' . $detalle : ''),
+                $response->status(),
+                $response->body()
+            );
             throw new RuntimeException('El proveedor respondió con error HTTP ' . $response->status());
         }
 
@@ -305,9 +333,19 @@ class YupanaService implements ProveedorConsulta
             throw new RuntimeException('Proveedor: ' . $mensaje);
         }
 
-        $this->registrar($filaServicio, ProveedorRespuestasService::OK, $inicio, null, $response->status());
+        // 30-dic: respondió, pero no actualizó al cliente.
+        $estado = strtoupper(trim((string) ($json['data'][0]['estado'] ?? '')));
+        if ($servicio === self::SERVICIO_ACTUALIZAR && $estado !== 'ACTUALIZADO') {
+            $mensaje = 'No se actualizó' . ($estado !== '' ? ' (' . $estado . ')' : '') . '.';
+            $this->registrar($filaServicio, ProveedorRespuestasService::ERROR_PROVEEDOR, $inicio, $mensaje, $response->status(), $response->body());
+            throw new RuntimeException('Proveedor: ' . $mensaje);
+        }
 
-        return $json['data'][0];
+        // $this->registrar($filaServicio, ProveedorRespuestasService::OK, $inicio, null, $response->status()); // QUITADO 30-dic
+        // 30-dic: también en las correctas se guarda el JSON completo, tal como llegó.
+        $this->registrar($filaServicio, ProveedorRespuestasService::OK, $inicio, null, $response->status(), $response->body());
+
+        return $todas ? array_values(array_filter($json['data'], 'is_array')) : $json['data'][0];
     }
 
     // El rechazo directo con la forma de data[0], para que se guarde y se muestre como cualquier resultado; null si la respuesta no
@@ -323,7 +361,7 @@ class YupanaService implements ProveedorConsulta
             return null;
         }
 
-        $motivos = array_filter(array_map(fn ($e) => is_array($e) ? trim((string) ($e['message'] ?? '')) : '', (array) ($json['errors'] ?? [])));
+        $motivos = array_filter(array_map(fn($e) => is_array($e) ? trim((string) ($e['message'] ?? '')) : '', (array) ($json['errors'] ?? [])));
         $descripcion = trim(trim((string) ($json['detail'] ?? $json['title'] ?? '')) . ' ' . implode('; ', $motivos));
 
         return [
@@ -367,6 +405,7 @@ class YupanaService implements ProveedorConsulta
                 ->post($config['token_url'], ['username' => $config['user'], 'password' => $config['pass']]);
         } catch (Throwable $e) {
             $this->registrar($filaToken, ProveedorRespuestasService::SIN_RESPUESTA, $inicio, 'Token: ' . $e->getMessage());
+            $this->sinRespuesta = true;
             throw new RuntimeException('El proveedor no respondió: ' . $e->getMessage());
         }
 
@@ -403,14 +442,22 @@ class YupanaService implements ProveedorConsulta
         }
 
         if ($faltan) {
-            $this->registrar(['servicio' => self::SERVICIO_DATOS] + $fila, ProveedorRespuestasService::SIN_CONFIGURACION, microtime(true),
-                'Proveedor no configurado (services.yupana: ' . implode(', ', $faltan) . ').');
+            $this->registrar(
+                ['servicio' => self::SERVICIO_DATOS] + $fila,
+                ProveedorRespuestasService::SIN_CONFIGURACION,
+                microtime(true),
+                'Proveedor no configurado (services.yupana: ' . implode(', ', $faltan) . ').'
+            );
             throw new RuntimeException('Proveedor no configurado, comuníquese con el administrador.');
         }
 
         if ($this->codigoTienda === null || $this->codigoTienda === '') {
-            $this->registrar(['servicio' => self::SERVICIO_DATOS] + $fila, ProveedorRespuestasService::SIN_CONFIGURACION, microtime(true),
-                'La agencia no tiene código de tienda de Yupana.');
+            $this->registrar(
+                ['servicio' => self::SERVICIO_DATOS] + $fila,
+                ProveedorRespuestasService::SIN_CONFIGURACION,
+                microtime(true),
+                'La agencia no tiene código de tienda de Yupana.'
+            );
             throw new RuntimeException('Proveedor no configurado, comuníquese con el administrador.');
         }
 
@@ -420,8 +467,13 @@ class YupanaService implements ProveedorConsulta
     }
 
     // La fila de crm.proveedor_respuestas de una llamada. Nunca lanza.
+    // 30-dic: 'nota' (lo que se envió al actualizar) va al final del mensaje.
     private function registrar(array $fila, string $resultado, float $inicio, ?string $mensaje, ?int $httpStatus = null, $respuesta = null): void
     {
+        if (isset($fila['nota'])) {
+            $mensaje = trim($mensaje . ' ' . $fila['nota']);
+        }
+        unset($fila['nota']);
         $id = ProveedorRespuestasService::registrar($fila + [
             'resultado' => $resultado,
             'mensaje' => $mensaje,
@@ -430,6 +482,9 @@ class YupanaService implements ProveedorConsulta
             'respuesta' => $respuesta,
         ]);
         $this->idRespuesta = $id ?? $this->idRespuesta;
+        if ($id !== null) {
+            $this->idsRespuestas[] = $id;
+        }
     }
 
     // CED (10 dígitos), RUC (13); el contrato también acepta PAS, que aquí no se usa.
@@ -472,7 +527,7 @@ class YupanaService implements ProveedorConsulta
         ];
     }
 
-    // Celular (09 + 8 dígitos) o, si no, el primer teléfono con dígitos; 'SN' si no hay ninguno. Solo dígitos.
+    // Celular (09 + 8 dígitos) o, si no, el primer teléfono con dígitos; 'SN' si no hay ninguno. Solo dígitos, los 10 primeros.
     private function telefono($celular, $telefonos): string
     {
         $candidatos = [];
@@ -488,6 +543,8 @@ class YupanaService implements ProveedorConsulta
                 }
             }
         }
+
+        $candidatos = array_map(fn($numero) => substr($numero, 0, 10), $candidatos);
 
         foreach ($candidatos as $numero) {
             if (preg_match('/^09\d{8}$/', $numero)) {
@@ -507,7 +564,7 @@ class YupanaService implements ProveedorConsulta
 
     private function textoMayusculas(...$partes): string
     {
-        $texto = trim(preg_replace('/\s+/', ' ', implode(' ', array_map(fn ($p) => trim((string) $p), $partes))));
+        $texto = trim(preg_replace('/\s+/', ' ', implode(' ', array_map(fn($p) => trim((string) $p), $partes))));
 
         return $texto !== '' ? mb_strtoupper($texto, 'UTF-8') : '';
     }
@@ -521,5 +578,297 @@ class YupanaService implements ProveedorConsulta
         }
 
         return $m[1] . '-' . $m[2] . '-' . $m[3];
+    }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    // 30-dic: la lupa del campo IDENTIFICACION CLIENTE YUPANA: las líneas del perfil v2 y los datos del cliente. Si falla el
+    // perfil, lanza; si fallan los datos, van null. El cupo se pide al guardar la SOLICITUD DE CUPO (solicitudDelCaso).
+    public function precalifica(string $identificacion, array $registro = []): array
+    {
+        $this->idRespuesta = null;
+        $fila = ['proveedor' => self::NOMBRE, 'identificacion' => $identificacion, 'agencia_codigo' => $this->agenciaCodigo] + $registro;
+        $config = $this->configuracion($fila);
+        $base = [
+            'codB2B' => $config['cod_b2b'],
+            'codTienda' => $this->codigoTienda,
+            'tipoIdentificacion' => $this->tipoIdentificacion($identificacion),
+            'identificacion' => $identificacion,
+        ];
+
+        // modelo vacío = todas las líneas; el idCliente lo devuelve el perfil y es el que exige el cupo.
+        $perfiles = $this->llamar(
+            self::SERVICIO_PERFIL,
+            self::RUTA_PERFIL,
+            self::EVENTO_PERFIL,
+            $base + ['nombreUsuario' => $config['nombre_usuario'], 'modelo' => '', 'idCliente' => ''],
+            $fila,
+            ['url' => $config['url_v2']] + $config,
+            true
+        );
+        $idPerfil = $this->idRespuesta;
+
+        // QUITADO 30-dic (el cupo ya no va en la lupa):
+        // $cupo = null;
+        // $idCliente = current(array_filter(array_map(fn($p) => trim((string) ($p['idCliente'] ?? '')), $perfiles)));
+        // if ($idCliente !== false) {
+        //     try {
+        //         $cupo = $this->llamar(
+        //             self::SERVICIO_CUPO,
+        //             self::RUTA_CUPO,
+        //             self::EVENTO_CUPO,
+        //             $base + ['idCliente' => $idCliente, 'modeloId' => (int) $config['modelo_id']],
+        //             $fila,
+        //             $config
+        //         );
+        //     } catch (RuntimeException $e) {
+        //         // Su fila ya quedó en crm.proveedor_respuestas: el precalifica sale sin cupo.
+        //         $cupo = null;
+        //     }
+        // }
+
+        // Después del perfil, que es el que crea al cliente en YUPANA.
+        try {
+            $datos = $this->llamar(self::SERVICIO_DATOS, self::RUTA_DATOS, self::EVENTO_DATOS, $base, $fila, $config);
+        } catch (RuntimeException $e) {
+            $datos = null;
+        }
+        $idDatos = $this->idRespuesta;
+        $this->idRespuesta = $idPerfil;
+
+        return [
+            'identificacion' => $identificacion,
+            // Las líneas (Electro, Moto) van tal cual las manda Yupana: el front pinta lo que corresponde.
+            'lineas' => $perfiles,
+            'cupo' => null,
+            'datos' => $datos,
+            'codigo_datos' => $idDatos,
+        ];
+    }
+
+    // 30-dic: el precalifica con el que nació el caso, de lo guardado en crm.proveedor_respuestas (no vuelve a consultar). null
+    // si el caso no es de YUPANA.
+    public function precalificaDelCaso(int $casoId): ?array
+    {
+        $filas = $this->respuestasDelCaso($casoId);
+        $perfil = $filas->firstWhere('servicio', self::SERVICIO_PERFIL);
+        if (!$perfil) {
+            return null;
+        }
+
+        $json = json_decode($perfil->respuesta, true);
+        $rechazo = $this->perfilRechazado((int) $perfil->http_status, $json);
+        $cupo = $filas->firstWhere('servicio', self::SERVICIO_CUPO);
+
+        return [
+            'identificacion' => $perfil->identificacion,
+            'lineas' => $rechazo !== null ? [$rechazo] : array_values(array_filter((array) ($json['data'] ?? []), 'is_array')),
+            'cupo' => $cupo ? (json_decode($cupo->respuesta, true)['data'][0] ?? null) : null,
+            'fecha' => $perfil->fecha,
+        ];
+    }
+
+    // 30-dic: el ACEPTAR de Nuevo Caso: el correo y el celular al cliente de YUPANA. Solo esos dos cambian: la
+    // ficha que ellos ya tienen vuelve tal cual, porque YUPANA borra lo que no se le manda.
+    // null si no hay a quién actualizar (el caso no es de YUPANA o no dio su ID). Nunca lanza: el error queda en su fila.
+    public function actualizarContactoDelCaso(int $casoId, ?string $correo, ?string $celular, array $registro = []): ?array
+    {
+        return $this->actualizarCliente($this->respuestasDelCaso($casoId), $casoId, ['correo' => $correo, 'celular' => $celular], $registro);
+    }
+
+    // 30-dic: el Guardar del formulario STS: lo mismo, con las respuestas de la consulta de ese corredor (todavía no hay caso).
+    public function actualizarContactoSts(string $identificacion, string $corredor, ?string $correo, ?string $celular, array $registro = []): ?array
+    {
+        $filas = $this->respuestas($identificacion, fn($q) => $q->whereNull('caso_id')
+            ->where('canal', ProveedorRespuestasService::CANAL_FORMULARIO_STS)
+            ->where('corredor', $corredor));
+
+        return $this->actualizarCliente($filas, null, ['correo' => $correo, 'celular' => $celular], $registro);
+    }
+
+    // 30-dic: al guardar la SOLICITUD DE CUPO del caso: actualiza al cliente en YUPANA con lo nuestro ($completar solo va donde
+    // ellos no tienen el dato) y trae su cupo. null si el caso no es de YUPANA. Nunca lanza: lo que falle vuelve en 'novedades'.
+    public function solicitudDelCaso(int $casoId, array $cliente, array $completar = [], array $registro = []): ?array
+    {
+        $filas = $this->respuestasDelCaso($casoId);
+        if (!$filas->firstWhere('servicio', self::SERVICIO_PERFIL)) {
+            return null;
+        }
+
+        $idCliente = trim((string) ($this->clientesYupana($filas)->first()['idCliente'] ?? ''));
+        if ($idCliente === '') {
+            return ['cupo' => 0, 'novedades' => ['no dio el ID del cliente; no se actualizó ni hay cupo.']];
+        }
+
+        $novedades = [];
+        $codigo = fn() => $this->idRespuesta !== null ? ' Cód. ' . $this->idRespuesta : '';
+        $this->sinRespuesta = false;
+        $actualizado = $this->actualizarCliente($filas, $casoId, $cliente, $registro, $completar, true);
+        if (($actualizado['actualizado'] ?? false) !== true) {
+            $novedades[] = 'no se actualizó al cliente.' . $codigo();
+        }
+
+        $cupo = 0;
+        try {
+            if ($this->sinRespuesta) {
+                throw new RuntimeException('Sin respuesta.');
+            }
+            $this->idRespuesta = null;
+            $identificacion = (string) $filas->first()->identificacion;
+            $fila = [
+                'proveedor' => self::NOMBRE,
+                'identificacion' => $identificacion,
+                'tipo_identificacion' => $filas->first()->tipo_identificacion,
+                'cli_id' => $filas->first()->cli_id,
+                'caso_id' => $casoId,
+            ] + $registro;
+            $config = $this->configuracion($fila);
+            $config['timeout'] = (int) $config['timeout_actualizar'] ?: $config['timeout'];
+            $respuesta = $this->llamar(self::SERVICIO_CUPO, self::RUTA_CUPO, self::EVENTO_CUPO, [
+                'codB2B' => $config['cod_b2b'],
+                'codTienda' => $this->codigoTienda,
+                'tipoIdentificacion' => $this->tipoIdentificacion($identificacion),
+                'identificacion' => $identificacion,
+                'idCliente' => $idCliente,
+                'modeloId' => (int) $config['modelo_id'],
+            ], $fila, $config);
+            $cupo = is_numeric($respuesta['cupoDisponible'] ?? null) ? max(0, (float) $respuesta['cupoDisponible']) : 0;
+        } catch (Throwable $e) {
+            $novedades[] = 'no dio el cupo; la cuota queda en 0.' . $codigo();
+        }
+
+        return ['cupo' => $cupo, 'novedades' => $novedades];
+    }
+
+    // Los registros del cliente (perfil y datos) que traen su ID de YUPANA.
+    private function clientesYupana(Collection $filas): Collection
+    {
+        return $filas->whereIn('servicio', [self::SERVICIO_PERFIL, self::SERVICIO_DATOS])
+            ->flatMap(fn($f) => (array) (json_decode($f->respuesta, true)['data'] ?? []))
+            ->filter(fn($d) => is_array($d) && trim((string) ($d['idCliente'] ?? '')) !== '')
+            ->values();
+    }
+
+    // Actualiza al cliente en YUPANA con $cambios; lo vacío no va y queda lo que ellos tenían. $fichaActual vuelve a pedir su ficha
+    // (al guardar la solicitud, la de la lupa ya puede ser vieja). null si no hay a quién actualizar. Nunca lanza.
+    private function actualizarCliente(Collection $filas, ?int $casoId, array $cambios, array $registro, array $completar = [], bool $fichaActual = false): ?array
+    {
+        $this->idRespuesta = null;
+        $datos = $this->clientesYupana($filas);
+        $conValor = fn(array $valores) => array_filter(array_map(fn($v) => is_string($v) ? trim($v) : $v, $valores), fn($v) => $v !== null && $v !== '');
+        $cambios = $conValor($cambios);
+        // Lo que el formulario no tenga va con lo que ellos ya tenían.
+        $correo = $cambios['correo'] ?? trim((string) $datos->pluck('correo')->filter()->first());
+        $celular = $cambios['celular'] ?? trim((string) $datos->pluck('celular')->filter()->first());
+        unset($cambios['correo'], $cambios['celular']);
+        if ($datos->isEmpty() || ($correo === '' && $celular === '')) {
+            return null;
+        }
+
+        $identificacion = (string) $filas->first()->identificacion;
+        $enviado = ['correo' => $correo ?: '—', 'celular' => $celular ?: '—'] + $cambios;
+        $fila = [
+            'proveedor' => self::NOMBRE,
+            'identificacion' => $identificacion,
+            'tipo_identificacion' => $filas->first()->tipo_identificacion,
+            'cli_id' => $filas->first()->cli_id,
+            'caso_id' => $casoId,
+            'nota' => 'Enviado: ' . implode(', ', array_map(fn($k, $v) => $k . ' ' . $v, array_keys($enviado), $enviado)) . '.',
+        ] + $registro;
+
+        try {
+            $config = $this->configuracion($fila);
+            $config['timeout'] = (int) $config['timeout_actualizar'] ?: $config['timeout'];
+            $ficha = $this->fichaDeYupana($filas, $identificacion, $fila, $config, $fichaActual);
+            $this->llamar(self::SERVICIO_ACTUALIZAR, self::RUTA_ACTUALIZAR, self::EVENTO_ACTUALIZAR, [
+                'codB2B' => $config['cod_b2b'],
+                'codTienda' => $this->codigoTienda,
+                'idCliente' => (string) $datos->first()['idCliente'],
+                'idempotencyKey' => (string) Str::uuid(),
+                'tipoIdentificacion' => $this->tipoIdentificacion($identificacion),
+                'identificacion' => $identificacion,
+                'correo' => $correo ?: null,
+                'celular' => $celular ?: null,
+            ] + $cambios + $conValor($ficha) + $conValor($completar) + $ficha, $fila, $config);
+
+            return ['actualizado' => true, 'codigo_respuesta' => $this->idRespuesta];
+        } catch (Throwable $e) {
+            return ['actualizado' => false, 'codigo_respuesta' => $this->idRespuesta];
+        }
+    }
+
+    // La ficha del cliente en YUPANA: la que ya respondió para el caso o, si no la hay, se pide. Las listas (direcciones,
+    // referencias, rubros, teléfonos) no van: lo que no se manda de ellas, YUPANA lo deja como está.
+    private function fichaDeYupana(Collection $filas, string $identificacion, array $fila, array $config, bool $actual = false): array
+    {
+        $guardada = $filas->firstWhere('servicio', self::SERVICIO_DATOS);
+        $ficha = $guardada ? (json_decode($guardada->respuesta, true)['data'][0] ?? null) : null;
+        if (!$guardada || $actual) {
+            try {
+                $ficha = $this->llamar(self::SERVICIO_DATOS, self::RUTA_DATOS, self::EVENTO_DATOS, [
+                    'codB2B' => $config['cod_b2b'],
+                    'codTienda' => $this->codigoTienda,
+                    'tipoIdentificacion' => $this->tipoIdentificacion($identificacion),
+                    'identificacion' => $identificacion,
+                ], array_diff_key($fila, ['nota' => null]), $config);
+            } catch (RuntimeException $e) {
+                if (!is_array($ficha) || $this->sinRespuesta) {
+                    throw $e;
+                }
+            }
+        }
+        if (!is_array($ficha)) {
+            throw new RuntimeException('YUPANA no dio la ficha del cliente.');
+        }
+
+        return array_filter(array_diff_key($ficha, ['estado' => null, 'esCliente' => null]), fn($valor) => !is_array($valor));
+    }
+
+    // Las respuestas correctas de YUPANA de un caso, de la última a la primera.
+    private function respuestasDelCaso(int $casoId): Collection
+    {
+        $identificacion = (string) DB::table('crm.caso')->where('id', $casoId)->value('identificacion');
+
+        return $this->respuestas($identificacion, fn($q) => $q->where('caso_id', $casoId));
+    }
+
+    private function respuestas(string $identificacion, callable $filtro): Collection
+    {
+        $cedula = mb_substr(trim($identificacion), 0, 10);
+        if ($cedula === '') {
+            return collect();
+        }
+
+        // Entre la cédula y su RUC: así usa el índice de identificacion.
+        return DB::table('crm.proveedor_respuestas')
+            ->whereBetween('identificacion', [$cedula, $cedula . '999'])
+            ->where($filtro)
+            ->where('proveedor', self::NOMBRE)
+            ->where('resultado', ProveedorRespuestasService::OK)
+            ->whereNotNull('respuesta')
+            ->orderByDesc('id')
+            ->get([
+                'servicio', 'identificacion', 'tipo_identificacion', 'cli_id', 'http_status', 'respuesta',
+                DB::raw("to_char(created_at AT TIME ZONE 'America/Guayaquil', 'DD/MM/YYYY HH24:MI') AS fecha"),
+            ]);
     }
 }
