@@ -95,17 +95,16 @@ class UserController extends Controller
 
     public function listAnalistas($tableroId)
     {
-        $data = DB::select("SELECT 
-                                        u.*,
-                                        (u.usu_alias || ' - ' || u.surname || ' ' || u.name || ' - ' || dep.dep_nombre) AS user_dep,
-                                        COALESCE(array_to_json(array_agg(ua.alm_id)), '[]'::json) AS agencias_ids
-                                    FROM crm.tablero ta
-                                        INNER JOIN crm.tablero_user tu ON tu.tab_id = ta.id
-                                        INNER JOIN crm.users u ON u.id = tu.user_id
-                                        INNER JOIN crm.departamento dep ON dep.id = u.dep_id
-                                        LEFT JOIN crm.usuario_almacen ua ON ua.user_id = u.id
-                                    WHERE ta.id = ?
-                                    GROUP BY u.id, u.usu_alias, u.surname, u.name, dep.dep_nombre;", [$tableroId]);
+        $data = DB::select("SELECT u.*,
+                                    (u.usu_alias || ' - ' || u.surname || ' ' || u.name || ' - ' || dep.dep_nombre) AS user_dep,
+                                    COALESCE(array_to_json(array_agg(ua.alm_id)), '[]'::json) AS agencias_ids
+                                FROM crm.tablero ta
+                                    INNER JOIN crm.tablero_user tu ON tu.tab_id = ta.id
+                                    INNER JOIN crm.users u ON u.id = tu.user_id
+                                    INNER JOIN crm.departamento dep ON dep.id = u.dep_id
+                                    LEFT JOIN crm.usuario_almacen ua ON ua.user_id = u.id
+                                WHERE ta.id = ? AND u.estado = true
+                                GROUP BY u.id, u.usu_alias, u.surname, u.name, dep.dep_nombre;", [$tableroId]);
 
         foreach ($data as &$item) {
             // Convertir el string JSON a array

@@ -11,6 +11,7 @@ use App\Http\Traits\AuditoriaForenseTrait;
 use App\Models\crm\Audits;
 use App\Models\crm\RequerimientoCaso;
 use App\Models\User;
+use App\Servicios\Consultas\YupanaService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
@@ -226,10 +227,42 @@ class PrecalificaController extends Controller
         }
     }
 
+    // 30-dic: el cupo de YUPANA pasa a la cuota de la precalifica vigente y, si ya se eligió el TIPO CRÉDITO, al requerimiento CUOTA.
+    // Con una proforma guardada no cambia.
+    public function modificarCuota(int $casoId, float $cuota, Request $request): void
+    {
+        $antes = $this->requerimientosMarcados($casoId);
+        $payload = json_encode([
+            'caso_id' => $casoId,
+            'cuota' => $cuota,
+            'auditoria' => $this->contextoAuditoriaForense($request),
+        ], JSON_UNESCAPED_UNICODE);
+        DB::transaction(fn () => DB::selectOne('SELECT ventas.fn_precalifica_modificar_cuota(?::jsonb) AS resultado', [$payload]));
+        $this->registrarCambiosMarcados($casoId, $antes, $request);
+    }
+
     private function datosPestana(int $casoId): ?array
     {
         $fila = DB::selectOne('SELECT ventas.fn_precalifica_listar(?) AS datos', [$casoId]);
 
-        return $fila && $fila->datos !== null ? json_decode($fila->datos, true) : null;
+        // return $fila && $fila->datos !== null ? json_decode($fila->datos, true) : null; // QUITADO 30-dic
+        $datos = $fila && $fila->datos !== null ? json_decode($fila->datos, true) : null;
+        if (is_array($datos)) {
+            $datos['yupana'] = $this->precalificaYupana($casoId);
+        }
+
+        return $datos;
+    }
+
+    // 30-dic: lo que respondió YUPANA para el caso; null si no es de YUPANA. Si falla, la pestaña sale igual.
+    private function precalificaYupana(int $casoId): ?array
+    {
+        try {
+            return (new YupanaService())->precalificaDelCaso($casoId);
+        } catch (Throwable $e) {
+            (new Funciones())->logError(PrecalificaController::class, 'No se pudo leer el precalifica de YUPANA del caso #' . $casoId, $e);
+
+            return null;
+        }
     }
 }

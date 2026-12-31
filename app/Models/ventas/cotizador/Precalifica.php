@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Model;
 // produccion_precalifica.sql), que también llenan created_*/updated_*: el modelo no carga filas, es la fuente de los campos.
 // es_vigente = la precalifica actual del caso; crm.caso.precalifica_id = la fila que eligió el TIPO CRÉDITO.
 // 19-nov-2026.
+// 30-dic: también la del formulario STS del corredor: sin caso (caso_id null), con el corredor y la consulta con que se calculó.
 class Precalifica extends Model
 {
     protected $table = 'ventas.precalifica';
@@ -37,6 +38,9 @@ class Precalifica extends Model
         'profesion',
         'discapacidad',
         'tc_valida',
+        // 30-dic: solo las del formulario STS: quién consultó y con qué consulta (null = el calificador no respondió)
+        'corredor',
+        'cliente_consulta_id',
         'es_vigente',
     ];
 }

@@ -180,12 +180,19 @@ class ConsultasService
                 'tel_activo' => true,
             ],
             'tit_id' => $foto['tit_id'] ?? $defaults['tit_id'],
-            'ent_fechanacimiento' => $foto['ent_fechanacimiento'] ?? null,
+            // 'ent_fechanacimiento' => $foto['ent_fechanacimiento'] ?? null, // QUITADO 30-dic
+            // 30-dic: la de la persona; si no la tiene, la del proveedor (hoy solo la manda el campo de YUPANA).
+            'ent_fechanacimiento' => $foto['ent_fechanacimiento'] ?? $datos['fecha_nacimiento'] ?? null,
             'dinardap' => ['cli_tiposujeto' => $datos['tipo_sujeto'] ?: 'N'],
             'proveedor' => $datos['proveedor'] ?? null,
             'usuario_auditoria' => $contexto['usuario_auditoria'],
             'auditoria' => $contexto['auditoria'],
         ];
+
+        // 30-dic: el género y las cargas familiares, solo si quien llama los trae (el campo de YUPANA).
+        if (!empty($datos['demografico'])) {
+            $payload['demografico'] = $datos['demografico'];
+        }
 
         // 31-oct: antes `if ($desdeCrm)`: conservar lo de la entidad y sellar iban juntos y solo en el canal del CRM.
         if ($sellarIdentidad || $conservarEntidad) {

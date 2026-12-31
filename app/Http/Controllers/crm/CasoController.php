@@ -9,6 +9,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Controllers\crm\EmailDinamicoController;
 use App\Http\Controllers\crm\credito\RobotCasoController;
 use App\Http\Controllers\ventas\cotizador\PrecalificaController;
+use App\Servicios\Consultas\ConsultasService;
+use App\Servicios\Consultas\ProveedorRespuestasService;
 use App\Http\Resources\crm\Funciones;
 use App\Http\Resources\RespuestaApi;
 use App\Models\configuracion\Agencia;
@@ -414,6 +416,12 @@ class CasoController extends Controller
             // 8-dic: a una fase inactiva no se mueven casos (p. ej. un tablero abierto antes de desactivarla).
             if ($caso && $caso->fas_id != $faseId && Fase::where('id', $faseId)->value('estado') === false) {
                 return response()->json(RespuestaApi::returnResultado('error', 'La fase está inactiva; recargue el tablero.', null));
+            }
+
+            // 30-dic: el caso que pide precalifica no avanza sin ella, tampoco arrastrándolo.
+            $errorPrecalifica = $caso && $caso->fas_id != $faseId ? DB::selectOne('SELECT crm.fn_caso_validar_precalifica(?) AS error', [$caso->id])->error : null;
+            if ($errorPrecalifica !== null) {
+                return response()->json(RespuestaApi::returnResultado('error', $errorPrecalifica, null));
             }
 
             $casoAudit = Caso::with(
@@ -2864,6 +2872,9 @@ class CasoController extends Controller
         // 11-dic: Nuevo Caso al consultar: la consulta de la lupa con la que nace el caso (null en el resto de altas).
         $consultaId = $request->input('cliente_consulta_id');
         unset($casoInput['cliente_consulta_id']);
+        // 30-dic: las respuestas de YUPANA de la lupa (crm.proveedor_respuestas) con las que nace el caso.
+        $respuestasYupana = $request->input('proveedor_respuestas');
+        unset($casoInput['proveedor_respuestas']);
 
         // 9-dic: sin sesión del CRM solo se crean casos de formularios externos. Va antes del try: si se rechaza no se borra nada.
         $mensajeSinSesion = Form::mensajeSinSesion($formId2 ? CForm::where('id', $formId2)->value('form_id') : null);
@@ -2881,7 +2892,7 @@ class CasoController extends Controller
                 $casoInput = array_merge($casoInput, $this->contextoCreadorCaso($actor));
             }
 
-            $casoCreado = DB::transaction(function () use ($casoInput, $miembros, $request, $consultaId) {
+            $casoCreado = DB::transaction(function () use ($casoInput, $miembros, $request, $consultaId, $respuestasYupana) {
 
                 $caso = new Caso($casoInput);
                 $caso->fecha_ingreso_fase = now(); // orden de llegada: entra a su primera fase ahora
@@ -2916,7 +2927,11 @@ class CasoController extends Controller
                     DB::selectOne('SELECT crm.fn_caso_consulta_asignar(?, ?) AS consulta_id', [(int) $caso->id, $consultaId]);
                 }
                 // 27-oct: casa la consulta GaranCheck vigente del cliente con el caso (crm.caso.cliente_consulta_id).
-                $this->vincularConsultaGarancheck($caso->id);
+                // $this->vincularConsultaGarancheck($caso->id); // QUITADO 30-dic
+                // 30-dic: un caso de YUPANA lleva las respuestas de YUPANA y no la consulta de GaranCheck; los demás, como antes.
+                if (!$respuestasYupana || !ProveedorRespuestasService::vincularCaso($respuestasYupana, (int) $caso->id, $caso->identificacion, ConsultasService::PROVEEDOR_YUPANA)) {
+                    $this->vincularConsultaGarancheck($caso->id);
+                }
                 // 19-nov: si el tipo de caso pide precalifica, se precalifica (después de la calificación). Nunca tumba el alta.
                 app(PrecalificaController::class)->calcular((int) $caso->id, true);
 

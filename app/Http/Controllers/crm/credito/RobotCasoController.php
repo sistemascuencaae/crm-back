@@ -137,6 +137,11 @@ class RobotCasoController extends Controller
         if ($errorDatos !== null) {
             throw new DatosRespuestaException($errorDatos);
         }
+        // 30-dic: el caso que pide precalifica no avanza sin ella; las respuestas que lo cierran sí pasan.
+        $errorPrecalifica = DB::selectOne('SELECT crm.fn_caso_validar_precalifica(?, ?) AS error', [(int) $casoId, (int) $estadoFormId])->error;
+        if ($errorPrecalifica !== null) {
+            throw new DatosRespuestaException($errorPrecalifica);
+        }
         //--- APROBAR CREDITO
         if ($casoEnProceso->cpp_id) {
             //--- Verificar si esta fase es de aprobacion de credito

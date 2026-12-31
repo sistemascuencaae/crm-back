@@ -112,6 +112,8 @@ class ConsultasController extends Controller
     // 29-oct (pedido del usuario): lo que ve el usuario cuando falla el proveedor, sin el detalle técnico. El error real se
     // busca con el código (codigoRespuesta) en la pantalla de respuestas de proveedores.
     private const MSG_PROVEEDOR_EXTERNO = 'No se pudo obtener datos del proveedor externo.';
+    // 28-dic (pedido del usuario): lo mismo en el Reintentar del caso, cuando el proveedor no contesta o da error HTTP.
+    private const MSG_PROVEEDOR_NO_RESPONDIO = 'El proveedor no respondió correctamente.';
 
     // 29-oct: id de la fila de crm.proveedor_respuestas del último fallo del proveedor en procesarConsulta (el código que
     // ve el usuario). null si el fallo no fue del proveedor o la fila no se pudo guardar.
@@ -128,6 +130,12 @@ class ConsultasController extends Controller
     // 30-oct (fase 3b): la agencia con la que se decide el calificador cuando consulta el botón Calificar del caso
     // (crm.caso.codigo_agencia); null = la del usuario que consulta (la lupa de Nuevo Caso, el STS).
     private ?string $agenciaForzada = null;
+
+    // 30-dic: el formulario STS va siempre con el calificador de esta agencia.
+    public const AGENCIA_STS = 'MULTINIVEL';
+
+    // 30-dic: solo el respaldo (Ecuador Legal / SRI), sin consultar a ningún calificador (altaSinCalificador).
+    private bool $sinCalificador = false;
 
     // 27-oct: en un error del canal del CRM el navegador solo recibe un mensaje CONOCIDO: los de esta clase, los de
     // MENSAJES_ERROR y los de GarancheckService que no traen texto interno. Cualquier otro (el cURL con la URL del
@@ -189,7 +197,15 @@ class ConsultasController extends Controller
         $this->agenciaForzada = trim((string) $agenciaCodigo) !== '' ? trim((string) $agenciaCodigo) : null;
 
         try {
-            return $this->procesarConsulta($request, $identificacion, null, null, false, ProveedorRespuestasService::CANAL_CASO);
+            $respuesta = $this->procesarConsulta($request, $identificacion, null, null, false, ProveedorRespuestasService::CANAL_CASO);
+            $cuerpo = $respuesta->getData(true);
+            $mensaje = (string) ($cuerpo['message'] ?? '');
+            // 28-dic: sin el texto técnico (cURL, HTTP 500); el error real se busca con el Cód. en respuestas de proveedores.
+            if (($cuerpo['status'] ?? '') !== 'success' && (strpos($mensaje, 'El proveedor no respondió: ') === 0 || strpos($mensaje, 'El proveedor respondió con error HTTP ') === 0)) {
+                $respuesta->setData(['message' => self::MSG_PROVEEDOR_NO_RESPONDIO, 'data' => ['codigo_respuesta' => $this->codigoRespuesta]] + $cuerpo);
+            }
+
+            return $respuesta;
         } finally {
             $this->agenciaForzada = null;
         }
@@ -436,6 +452,9 @@ class ConsultasController extends Controller
 
             // 30-oct: el calificador lo decide la agencia (crm.fn_cliente_consultas_proveedor_decidir): el cliente del
             // multinivel va con el de MULTINIVEL; si no, con el de la agencia del usuario. null = la agencia no tiene.
+            if ($canal === ProveedorRespuestasService::CANAL_FORMULARIO_STS) {
+                $this->agenciaForzada = self::AGENCIA_STS;
+            }
             $proveedor = $this->proveedorConsulta($cliId, (int) $usuarioId);
             $contexto = ConsultasService::contextoAuditoria($request, $corredor, $usuId);
             $base = [
@@ -800,10 +819,9 @@ class ConsultasController extends Controller
                 'proveedor_nombre' => $proveedor ? $proveedor->nombreVisible() : 'Sin calificador',
                 'motivo' => $cuerpo['message'],
                 'codigo_respuesta' => $this->codigoRespuesta,
-                // 11-dic: Nuevo Caso al consultar (sin modal): el aviso de proveedor caído, con su nombre y el Cód.
+                // 11-dic: Nuevo Caso al consultar (sin modal): el aviso de proveedor caído y el Cód. 31-dic: sin su nombre.
                 'mensaje_proveedor' => $cuerpo['message'] === self::MSG_PROVEEDOR_EXTERNO && $proveedor
-                    ? 'No se pudo consultar a ' . $proveedor->nombreVisible() . ' en este momento.'
-                        . ($this->codigoRespuesta !== null ? ' Cód. ' . $this->codigoRespuesta : '')
+                    ? $this->mensajeProveedorExterno()
                     : null,
             ];
         }
@@ -903,9 +921,26 @@ class ConsultasController extends Controller
     {
         $fila = DB::selectOne('SELECT crm.fn_cliente_consultas_proveedor_decidir(?, ?, ?::text) AS decision', [$cliId, $usuarioId, $this->agenciaForzada]);
         $this->decisionProveedor = $fila && $fila->decision ? (json_decode($fila->decision, true) ?: []) : [];
-        $this->proveedorUsado = $this->servicioPorNombre($this->decisionProveedor['proveedor'] ?? null);
+        // $this->proveedorUsado = $this->servicioPorNombre($this->decisionProveedor['proveedor'] ?? null); // QUITADO 30-dic
+        // 30-dic: por aquí solo se consulta a GaranCheck, aunque la agencia diga YUPANA: YUPANA tiene su propio campo
+        // (YupanaController) y en el formulario STS su propio camino (DynamoClienteController).
+        $nombre = strtoupper(trim((string) ($this->decisionProveedor['proveedor'] ?? '')));
+        $this->proveedorUsado = $this->sinCalificador ? null
+            : $this->servicioPorNombre($nombre === ConsultasService::PROVEEDOR_YUPANA ? ConsultasService::PROVEEDOR_GARANCHECK : $nombre);
 
         return $this->proveedorUsado;
+    }
+
+    // 30-dic: YUPANA no respondió en el formulario STS: el cliente se crea con Ecuador Legal / SRI, igual que cuando GaranCheck
+    // no responde, y no se consulta a GaranCheck.
+    public function altaSinCalificador(Request $request, string $identificacion, string $corredor, ?int $usuId): JsonResponse
+    {
+        $this->sinCalificador = true;
+        try {
+            return $this->procesarConsulta($request, $identificacion, $corredor, $usuId, true, ProveedorRespuestasService::CANAL_FORMULARIO_STS);
+        } finally {
+            $this->sinCalificador = false;
+        }
     }
 
     // El servicio de un calificador por su nombre (GARANCHECK, YUPANA); null si no hay o no se conoce. Yupana necesita el
@@ -983,6 +1018,12 @@ class ConsultasController extends Controller
         } catch (Throwable $e) {
             return true;
         }
+    }
+
+    // 28-dic: true si la consulta guardada es de GaranCheck y vino sin el objeto evaluacion. Sin espera (decisión del usuario).
+    private function consultaSinEvaluacion(int $idConsulta): bool
+    {
+        return DB::selectOne("SELECT 1 AS x FROM crm.cliente_historial_consultas WHERE id = ? AND proveedor = 'GARANCHECK' AND evaluacion IS NULL", [$idConsulta]) !== null;
     }
 
     // 27-oct: candado de SESIÓN de PostgreSQL por identificación (sus 10 primeros dígitos: la cédula y su RUC son
@@ -1182,6 +1223,11 @@ class ConsultasController extends Controller
         // ninguno. Con el de la agencia, un JSON de GaranCheck leído por Yupana "no tenía identidad", la consulta del mes se
         // daba por vencida y se iba al proveedor en vivo (cobraba) pese a CONSULTA-UNA-POR-MES.
         if ($idCache !== null && $this->consultaSinIdentidadVencida($this->servicioDeConsulta($idCache, $proveedor), $idCache, $identificacion, $tipoIdentificacion)) {
+            return null;
+        }
+        // 28-dic (pedido del usuario): la que GaranCheck devolvió sin evaluación no se reusa: se vuelve a consultar en ese
+        // momento. Sin calificador en la agencia no hay a quién preguntar y se reusa como antes.
+        if ($idCache !== null && $proveedor !== null && $this->consultaSinEvaluacion($idCache)) {
             return null;
         }
 

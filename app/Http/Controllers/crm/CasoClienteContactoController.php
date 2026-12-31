@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Resources\crm\Funciones;
 use App\Http\Resources\RespuestaApi;
 use App\Servicios\Consultas\ConsultasService;
+use App\Servicios\Consultas\ProveedorRespuestasService;
+use App\Servicios\Consultas\YupanaService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -53,12 +55,40 @@ class CasoClienteContactoController extends Controller
                 [json_encode($payload, JSON_UNESCAPED_UNICODE)]
             ));
 
-            return response()->json(RespuestaApi::returnResultado('success', 'Datos del cliente guardados.', json_decode($fila->resultado, true)));
+            // return response()->json(RespuestaApi::returnResultado('success', 'Datos del cliente guardados.', json_decode($fila->resultado, true))); // QUITADO 30-dic
+            $datos = json_decode($fila->resultado, true);
+            // 30-dic: lo nuestro ya quedó guardado; si el caso es de YUPANA, también allá (null si no lo es).
+            $datos['yupana'] = $this->actualizarEnYupana((int) $casoId, $datos);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Datos del cliente guardados.', $datos));
         } catch (Throwable $e) {
             (new Funciones())->logError(CasoClienteContactoController::class, 'No se pudo guardar el contacto del caso #' . $casoId, $e);
 
             return response()->json(RespuestaApi::returnResultado('error', $this->mensajeError($e), null));
         }
+    }
+
+    // 30-dic: el correo y el celular al cliente de YUPANA. Si falla, el usuario sigue: sale el aviso con el código de su fila.
+    private function actualizarEnYupana(int $casoId, array $datos): ?array
+    {
+        try {
+            $resultado = (new YupanaService(config('services.yupana.cod_tienda')))->actualizarContactoDelCaso(
+                $casoId,
+                $datos['email'] ?? null,
+                $datos['telefono'] ?? null,
+                ['canal' => ProveedorRespuestasService::CANAL_NUEVO_CASO, 'usu_id' => auth('api')->id()]
+            );
+        } catch (Throwable $e) {
+            (new Funciones())->logError(CasoClienteContactoController::class, 'No se pudo actualizar en YUPANA al cliente del caso #' . $casoId, $e);
+            $resultado = ['actualizado' => false, 'codigo_respuesta' => null];
+        }
+
+        if ($resultado !== null && !$resultado['actualizado']) {
+            $resultado['mensaje'] = 'Los datos se guardaron, pero no se pudo actualizar al cliente en el proveedor externo.'
+                . ($resultado['codigo_respuesta'] !== null ? ' Cód. ' . $resultado['codigo_respuesta'] : '');
+        }
+
+        return $resultado;
     }
 
     // El mensaje del código que levantó la función (sin el SQL ni los datos), o uno genérico.

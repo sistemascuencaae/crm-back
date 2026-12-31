@@ -248,6 +248,8 @@ class ProfileController extends Controller
                         'revertir' => 0,
                         'rutaje' => 0,
                         'canal_cliente' => 0,
+                        'activo_inactivo' => 0,
+                        'lista_negra' => 0,
                         'ver_costos' => 0,
                         'aprobado' => 0,
                         'inicio' => 0,

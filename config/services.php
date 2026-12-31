@@ -72,6 +72,10 @@ return [
         'user' => env('YUPANA_USER'),
         'pass' => env('YUPANA_PASS'),
         'url' => env('YUPANA_URL'),
+        // 30-dic: el perfil del precalifica (campo IDENTIFICACION CLIENTE YUPANA) es v2; el cupo sigue en v1.
+        'url_v2' => env('YUPANA_URL_V2', str_replace('/api/v1', '/api/v2', (string) env('YUPANA_URL'))),
+        // La tienda con la que consulta ese campo: no depende de la agencia.
+        'cod_tienda' => env('YUPANA_COD_TIENDA', 'HESA-101'),
         'empresa' => env('YUPANA_EMPRESA', 'YUPANA'),
         'origen' => env('YUPANA_ORIGEN'),
         'canal' => env('YUPANA_CANAL', 'api'),
@@ -80,6 +84,8 @@ return [
         'modelo_id' => env('YUPANA_MODELO_ID', 1),
         'nombre_usuario' => env('YUPANA_NOMBRE_USUARIO', 'AACHINA'),
         'timeout' => env('YUPANA_TIMEOUT', 60),
+        // 30-dic: el del ACEPTAR (actualizar al cliente en YUPANA), corto para no detener al usuario.
+        'timeout_actualizar' => env('YUPANA_TIMEOUT_ACTUALIZAR', 15),
     ],
 
     'firebase' => [

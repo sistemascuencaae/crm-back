@@ -145,6 +145,7 @@ use App\Http\Controllers\corredores\CorredorClienteController;
 use App\Http\Controllers\varios\ConsultaIdentidadExternoController;
 use App\Http\Controllers\consultas\ConsultasController;
 use App\Http\Controllers\consultas\ProveedorRespuestasController;
+use App\Http\Controllers\consultas\YupanaController;
 use App\Http\Controllers\ParametrosController;
 use App\Http\Controllers\User\UsuarioAlmacenController;
 use App\Http\Controllers\configuracion\NotesController;
@@ -930,6 +931,8 @@ Route::group(['prefix' => 'crm', 'middleware' => ['jwt.auth', 'usuario.activo', 
     Route::get('listTipoCasoByIdTablero/{tab_id}', [TipoCasoController::class, 'listTipoCasoByIdTablero']); // listar
     Route::get('listAllTipoCaso', [TipoCasoController::class, 'listAllTipoCaso']); // listar
     Route::get('listTipoCasoByIdTableroEstadoActivo/{tab_id}', [TipoCasoController::class, 'listTipoCasoByIdTableroEstadoActivo']); // listar
+    Route::get('listTipoCasoNuevoCaso/{tab_id}', [TipoCasoController::class, 'listTipoCasoNuevoCaso']); // 31-dic: lo que pide Nuevo Caso al abrir
+    Route::post('/listTipoCasoPorCliente', [TipoCasoController::class, 'listTipoCasoPorCliente']); // 31-dic: Nuevo Caso con «Consultar primero la cédula»
     Route::get('listTipoCasoByIdCasoId/{caso_id}', [TipoCasoController::class, 'listTipoCasoByIdCasoId']); // listar
     Route::get('listByIdTipoCasoActivo/{tc_id}', [TipoCasoController::class, 'listByIdTipoCasoActivo']); // listar
     Route::post('/editTipoCaso/{id}', [TipoCasoController::class, 'editTipoCaso']); // Edita la actividad
@@ -1563,6 +1566,8 @@ Route::group(["prefix" => "consultas", 'middleware' => ['jwt.auth', 'usuario.act
     Route::get('/cliente/cache/{identificacion}', [ConsultasController::class, 'cacheCliente'])->middleware('throttle:60,1,consultas-cliente-cache');
     // 30-oct: el contacto + dirección del modal del campo IDENTIFICACION CLIENTE PROVEEDOR (Nuevo Caso).
     Route::post('/cliente/contacto', [ConsultasController::class, 'guardarContactoCliente'])->middleware('throttle:60,1,consultas-cliente-contacto');
+    // 30-dic: el precalifica de YUPANA solo con la cédula (campo IDENTIFICACION CLIENTE YUPANA); no crea ni modifica al cliente.
+    Route::post('/yupana/precalifica', [YupanaController::class, 'precalifica'])->middleware('throttle:20,1,consultas-yupana');
     // 29-oct: pantalla de respuestas de proveedores (demo): solo lee crm.proveedor_respuestas.
     Route::post('/respuestas-proveedor/resumen', [ProveedorRespuestasController::class, 'resumen']);
     Route::post('/respuestas-proveedor/listar', [ProveedorRespuestasController::class, 'listar']);
@@ -1768,6 +1773,7 @@ Route::group(["prefix" => "configuracion", 'middleware' => ['jwt.auth', 'usuario
     Route::get('/listAgenciasActivas2', [AgenciaController::class, 'listAgenciasActivas2']); // listar
     Route::get('/listAgenciasPaginacion', [AgenciaController::class, 'listAgenciasPaginacion']); // 30-oct: grid paginado de Configuración → Agencias
     Route::get('/listProveedoresConsulta', [AgenciaController::class, 'listProveedoresConsulta']); // 30-oct: calificadores del combo (GaranCheck, Yupana)
+    Route::get('/listTiposCasoAgencia', [AgenciaController::class, 'listTiposCasoAgencia']); // 31-dic: tipos de caso del combo de la agencia
 
     // COLORES DE CALIFICACION (30-oct, fase 3b de Yupana: Configuración → Colores de calificación, crm.fn_calificacion_color_*)
     Route::get('/listCalificacionColores', [CalificacionColorController::class, 'listCalificacionColores']); // las activas, para el kanban y el caso
@@ -1838,6 +1844,10 @@ Route::group(["prefix" => "openceo", 'middleware' => ['jwt.auth', 'usuario.activ
     Route::get('/obtenerCanalCliente/{cliId}', [Cliente2Controller::class, 'obtenerCanalCliente']);
     Route::get('/canalesCliente/{cliId}', [Cliente2Controller::class, 'canalesCliente']);
     Route::post('/registrarCanalCliente', [Cliente2Controller::class, 'registrarCanalCliente']);
+
+    // 29-dic: ACTIVO Y LISTA NEGRA DEL CLIENTE (columnas del listado, cada una con su permiso)
+    Route::post('/desactivarCliente', [Cliente2Controller::class, 'desactivarCliente']);
+    Route::post('/registrarListaNegraCliente', [Cliente2Controller::class, 'registrarListaNegraCliente']);
 
     // DOCUMENTACIÓN CLIENTE (listar casos por agencia para reimprimir documentos)
     Route::get('/listar_casos_clientes_by_agencia', [DocumentacionClienteController::class, 'listar_casos_clientes_by_agencia']);

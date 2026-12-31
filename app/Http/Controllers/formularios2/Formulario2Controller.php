@@ -27,6 +27,9 @@ class Formulario2Controller extends Controller
         'CAMPO_DE_OTRO_FORMULARIO' => 'Hay campos que no son de este formulario.',
     ];
 
+    // 31-dic: los campos del calificador dejan cambiar la etiqueta; su llave sale del tipo (por ella Nuevo Caso lee la cédula).
+    private const TIPOS_ETIQUETA_LIBRE = ['IDENTIFICACION CLIENTE PROVEEDOR', 'IDENTIFICACION CLIENTE YUPANA'];
+
     public function __construct()
     {
         // $this->middleware('auth:api', ['except' => ['listAllClientesDynamo']]);
@@ -361,11 +364,13 @@ class Formulario2Controller extends Controller
                             if (empty($campoData['id'])) {
                                 // Crear un nuevo campo si no tiene ID
                                 $newCampo = Field::create($campoData);
-                                $newCampo->form_control_name = str_replace(' ', '', $campoData['label']) . $newCampo->id;
+                                // $newCampo->form_control_name = str_replace(' ', '', $campoData['label']) . $newCampo->id; // QUITADO 31-dic
+                                $newCampo->form_control_name = $this->llaveCampo($campoData) . $newCampo->id;
                                 $newCampo->save();
                             } else {
                                 // Actualizar el campo si ya existe el ID
-                                $campoData['form_control_name'] = str_replace(' ', '', $campoData['label']) . $campoData['id'];
+                                // $campoData['form_control_name'] = str_replace(' ', '', $campoData['label']) . $campoData['id']; // QUITADO 31-dic
+                                $campoData['form_control_name'] = $this->llaveCampo($campoData) . $campoData['id'];
                                 Field::updateOrCreate(['id' => $campoData['id']], $campoData);
                             }
                         }
@@ -415,6 +420,14 @@ class Formulario2Controller extends Controller
         } catch (Exception $e) {
             return response()->json(RespuestaApi::returnResultado('error', $e->getMessage(), $e));
         }
+    }
+
+    // 31-dic: la llave del campo: su etiqueta sin espacios; en los del calificador, el tipo.
+    private function llaveCampo(array $campo): string
+    {
+        $esLibre = in_array($campo['type'] ?? null, self::TIPOS_ETIQUETA_LIBRE, true);
+
+        return str_replace(' ', '', $esLibre ? $campo['type'] : $campo['label']);
     }
 
     private function uploadImage($request, $formulario, $imageField, $imageColumn)

@@ -13,6 +13,7 @@ use App\Models\Formulario\Formulario;
 use App\Models\Formulario\FormularioTipoCaso;
 use App\Models\Formulario\Parametro;
 use Exception;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -20,6 +21,12 @@ use App\Http\Resources\RespuestaApi;
 
 class TipoCasoController extends Controller
 {
+    // 31-dic: los códigos que levanta crm.fn_tipo_caso_listar_por_cliente.
+    private const MENSAJES_ERROR = [
+        'IDENTIFICACION_INVALIDA' => 'La identificación ingresada no es válida.',
+        'SIN_CALIFICADOR' => 'La agencia no tiene configurado el calificador de consulta.',
+        'SIN_TIPOS_CASO' => 'No hay tipos de caso disponibles para este cliente.',
+    ];
 
     // 27-oct: las formas de cotizar del tipo de caso (checks Contado, Crédito y Tarjeta de crédito). Si vienen tienen que
     // ser sí o no; si no vienen, al agregar quedan las de la base (solo crédito) y al editar no se tocan.
@@ -36,6 +43,8 @@ class TipoCasoController extends Controller
             'requiere_precalifica' => 'sometimes|boolean',
             // 8-dic: el switch "Crear el caso al actualizar el cliente"
             'crear_caso_al_actualizar_cliente' => 'sometimes|boolean',
+            // 31-dic: el switch "Consultar primero la cédula"
+            'consultar_cedula_primero' => 'sometimes|boolean',
         ], [
             'boolean' => 'El valor de :attribute debe ser sí o no.',
         ], [
@@ -45,6 +54,7 @@ class TipoCasoController extends Controller
             'requiere_calificacion' => 'Pide calificación',
             'requiere_precalifica' => 'Pide precalifica',
             'crear_caso_al_actualizar_cliente' => 'Crear el caso al actualizar el cliente',
+            'consultar_cedula_primero' => 'Consultar primero la cédula',
         ]);
 
         return $validator->fails() ? $validator->errors()->first() : null;
@@ -185,6 +195,55 @@ class TipoCasoController extends Controller
             return response()->json(RespuestaApi::returnResultado('success', 'Se listo con éxito', $resultado));
         } catch (Exception $e) {
             return response()->json(RespuestaApi::returnResultado('error', 'Error', $e));
+        }
+    }
+
+    // 31-dic: lo único que pide Nuevo Caso al abrir: si el tablero consulta primero la cédula y los tipos de caso que no la
+    // piden. Los que la piden salen después, con el cliente (listTipoCasoPorCliente).
+    public function listTipoCasoNuevoCaso($tab_id)
+    {
+        try {
+            $tipos = TipoCasoTablero::where('tab_id', $tab_id)
+                ->whereHas('tipo_caso', fn ($q) => $q->where('estado', true))
+                ->with('tipo_caso')
+                ->orderBy('id', 'DESC')
+                ->get()
+                ->pluck('tipo_caso');
+            $sinCedula = $tipos->where('consultar_cedula_primero', false)->values();
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se listó con éxito', [
+                'cedula_primero' => $sinCedula->count() < $tipos->count(),
+                'tipos' => $sinCedula,
+            ]));
+        } catch (Exception $e) {
+            (new Funciones())->logError(TipoCasoController::class, 'Error al listar los tipos de caso de Nuevo Caso', $e);
+
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron consultar los tipos de caso.', null));
+        }
+    }
+
+    // 31-dic: Nuevo Caso con «Consultar primero la cédula»: los tipos de caso del tablero para ese cliente, según el calificador
+    // y los tipos de su agencia (MULTINIVEL o la del usuario). Solo lee nuestra base: no consulta al calificador.
+    public function listTipoCasoPorCliente(Request $request)
+    {
+        try {
+            $identificacion = $request->input('identificacion');
+            $data = DB::select('SELECT * FROM crm.fn_tipo_caso_listar_por_cliente(?, ?, ?)', [
+                (int) $request->input('tab_id'),
+                is_string($identificacion) ? $identificacion : null,
+                auth('api')->id(),
+            ]);
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Se listó con éxito', $data));
+        } catch (QueryException $e) {
+            foreach (self::MENSAJES_ERROR as $codigo => $mensaje) {
+                if (strpos($e->getMessage(), $codigo) !== false) {
+                    return response()->json(RespuestaApi::returnResultado('error', $mensaje, null));
+                }
+            }
+            (new Funciones())->logError(TipoCasoController::class, 'Error al listar los tipos de caso del cliente', $e);
+
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron consultar los tipos de caso.', null));
         }
     }
 
