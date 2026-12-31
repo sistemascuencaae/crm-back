@@ -121,25 +121,11 @@ class PaginasController extends Controller
     }
 
     // Una página con sus secciones en orden (también de la papelera), para verla, editarla o clonarla.
-    // ?busqueda= (opcional, 26-dic): solo las secciones que coinciden -> ecommerce.fn_pagina_secciones_buscar
-    // (database/sql/pagina_secciones_buscar.sql). Sin búsqueda, las de siempre.
     public function ver(Request $request, int $id)
     {
         if ($sinPermiso = $this->sinPermiso(['ejecutar'], 'Su perfil no tiene permiso para ver las páginas.')) {
             return $sinPermiso;
         }
-
-        $validator = Validator::make($request->all(), [
-            'busqueda' => 'nullable|string|max:100',
-        ], [
-            'busqueda.max' => 'La búsqueda no puede tener más de 100 caracteres.',
-        ]);
-
-        if ($validator->fails()) {
-            return response()->json(RespuestaApi::returnResultado('error', $validator->errors()->first(), null));
-        }
-
-        $busqueda = trim((string) $request->input('busqueda', ''));
 
         try {
             $resultado = DB::selectOne('SELECT ecommerce.fn_pagina_buscar(?) AS pagina', [$id]);
@@ -148,9 +134,7 @@ class PaginasController extends Controller
                 return response()->json(RespuestaApi::returnResultado('error', 'La página no existe.', null));
             }
 
-            $secciones = $busqueda === ''
-                ? DB::select('SELECT * FROM ecommerce.fn_pagina_secciones(?)', [$id])
-                : DB::select('SELECT * FROM ecommerce.fn_pagina_secciones_buscar(?, ?)', [$id, $busqueda]);
+            $secciones = DB::select('SELECT * FROM ecommerce.fn_pagina_secciones(?)', [$id]);
 
             return response()->json(RespuestaApi::returnResultado('success', 'Página cargada con éxito', [
                 'pagina' => json_decode($resultado->pagina),

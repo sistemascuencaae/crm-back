@@ -40,7 +40,8 @@ class ArbolMultinivelController extends Controller
 
     // El árbol de una vez, en orden de camino (cada hijo debajo de su padre).
     // La base decide qué ve el usuario de la sesión: un corredor, solo su red; la empresa, el árbol completo
-    // o, con ?raiz=user_id, el árbol de ese corredor. Filtros opcionales: busqueda (path), nivel, estado, con_hijos.
+    // o, con ?raiz=user_id, el árbol de ese corredor. Filtros opcionales: busqueda (path), nivel, estado, con_hijos y
+    // hasta (Ver hasta: 0 = solo el corredor, 1 = él y sus hijos...).
     public function arbol(Request $request)
     {
         try {
@@ -55,6 +56,7 @@ class ArbolMultinivelController extends Controller
                 'nivel' => $request->filled('nivel') ? (int) $request->query('nivel') : null,
                 'estado' => $request->query('estado'),
                 'con_hijos' => $request->boolean('con_hijos'),
+                'hasta' => $request->filled('hasta') ? (int) $request->query('hasta') : null,
             ];
 
             $data = DB::selectOne(
@@ -65,6 +67,28 @@ class ArbolMultinivelController extends Controller
             return response()->json(RespuestaApi::returnResultado('success', 'Árbol listado con éxito', json_decode($data)));
         } catch (\Throwable $th) {
             return response()->json(RespuestaApi::returnResultado('error', 'No se pudo listar el árbol de corredores', $th->getMessage()));
+        }
+    }
+
+    // Corredores del combo «Árbol de» (pestaña Gráfico), de 10 en 10 y buscando por nombre o cédula
+    // (multinivel.fn_corredores_buscar): la empresa, todo el árbol; un corredor, él y su red.
+    public function corredores(Request $request)
+    {
+        try {
+            if (!$this->tienePermiso(self::MENU, 'ejecutar')) {
+                return response()->json(RespuestaApi::returnResultado('error', 'El perfil no tiene permiso para ver el árbol de corredores.', null));
+            }
+
+            $data = DB::selectOne('SELECT multinivel.fn_corredores_buscar(?::jsonb) AS data', [json_encode([
+                'sesion' => auth('api')->user()->id,
+                'busqueda' => trim((string) $request->query('busqueda', '')),
+                'pagina' => (int) $request->query('pagina', 1),
+                'tamanio' => (int) $request->query('tamanio', 10),
+            ])])->data;
+
+            return response()->json(RespuestaApi::returnResultado('success', 'Corredores listados con éxito', json_decode($data)));
+        } catch (\Throwable $th) {
+            return response()->json(RespuestaApi::returnResultado('error', 'No se pudieron listar los corredores', $th->getMessage()));
         }
     }
 

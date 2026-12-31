@@ -211,6 +211,8 @@ use App\Http\Controllers\inventarios\ProveedorController;
 use App\Http\Controllers\dropshipping\ProductoProveedorController;
 use App\Http\Controllers\multinivel\ClientesMultinivelController;
 use App\Http\Controllers\multinivel\ArbolMultinivelController;
+use App\Http\Controllers\multinivel\VentasMultinivelController;
+use App\Http\Controllers\multinivel\ComisionesMultinivelController;
 use App\Http\Controllers\multinivel\UsuariosMultinivelController;
 use App\Http\Controllers\inventarios\ProveedorProductoController;
 use App\Http\Controllers\ecommerce\HeaderController;
@@ -2392,6 +2394,17 @@ Route::group(["prefix" => "inventarios", 'middleware' => ['jwt.auth', 'usuario.a
 Route::group(["prefix" => "multinivel", 'middleware' => ['jwt.auth', 'usuario.activo', 'verificar.version']], function () {
     Route::get('/clientes', [ClientesMultinivelController::class, 'clientes']);
     Route::get('/arbol', [ArbolMultinivelController::class, 'arbol']); // árbol de corredores (ARBOL-CORREDORES)
+    Route::get('/arbol/corredores', [ArbolMultinivelController::class, 'corredores']); // combo «Árbol de», paginado y con buscador
+    Route::get('/ventas', [VentasMultinivelController::class, 'ventas']); // ventas y notas de crédito por rango de fechas (VENTAS-CORREDORES)
+    Route::get('/ventas/corredores', [VentasMultinivelController::class, 'corredores']); // corredores del filtro de Ventas, paginado y con buscador
+    Route::get('/comisiones/configuracion', [ComisionesMultinivelController::class, 'configuracion']); // reglas y % de comisión (COMISIONES-CONFIGURACION)
+    Route::post('/comisiones/configuracion', [ComisionesMultinivelController::class, 'modificarConfiguracion']); // guardar reglas y % de comisión
+    Route::get('/comisiones', [ComisionesMultinivelController::class, 'listar']); // comisiones de un corredor en un mes, en vivo (COMISIONES-CORREDORES)
+    Route::get('/comisiones/corredores', [ComisionesMultinivelController::class, 'corredores']); // corredores del filtro de Comisiones, paginado y con buscador
+    Route::post('/comisiones/eliminarPorcentaje/{nivel}', [ComisionesMultinivelController::class, 'eliminarPorcentaje'])->whereNumber('nivel'); // último nivel a la papelera
+    Route::post('/comisiones/restaurarPorcentaje/{nivel}', [ComisionesMultinivelController::class, 'restaurarPorcentaje'])->whereNumber('nivel'); // restaurar el siguiente nivel
+    Route::get('/comisiones/papeleraPorcentajes', [ComisionesMultinivelController::class, 'papeleraPorcentajes']); // niveles en la papelera
+    Route::get('/comisiones/auditoriaPorcentaje', [ComisionesMultinivelController::class, 'auditoriaPorcentaje']); // historial de un nivel
     Route::post('/arbol/mover', [ArbolMultinivelController::class, 'mover']); // mover un corredor (con su familia) a otro padre o a N1
     Route::get('/arbol/auditoria', [ArbolMultinivelController::class, 'auditoria']); // auditoría de un corredor (modal)
     Route::get('/arbol/ver/{userId}', [ArbolMultinivelController::class, 'verCorredor']); // modal Ver (ojo)
