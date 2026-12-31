@@ -5,6 +5,7 @@ namespace App\Http\Controllers\ecommerce;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\paginaWeb\HeaderTiendaController;
 use App\Http\Resources\RespuestaApi;
+use App\Http\Traits\PermisoMenuTrait;
 use App\Servicios\PaginaWeb\ArchivosPaginaWeb;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -17,6 +18,12 @@ use Illuminate\Support\Str;
 // cada parte (header_textos) y los links (header_enlaces). Las reglas viven en las funciones ecommerce.fn_header_*.
 class HeaderController extends Controller
 {
+    use PermisoMenuTrait;
+
+    // 27-dic: el back vuelve a revisar el permiso del perfil en el menú HEADERS antes de cada acción (crm.access), aunque
+    // el botón ya esté bloqueado en pantalla (como Páginas). La tienda usa paginaWeb/HeaderTiendaController.
+    private const MENU = 'HEADERS';
+
     public function __construct()
     {
         // Lo público (el header de la tienda y sus imágenes) está en paginaWeb/HeaderTiendaController.
@@ -145,6 +152,10 @@ class HeaderController extends Controller
     // textos, y registra la auditoría en una sola transacción.
     public function crear(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['create'], 'Su perfil no tiene permiso para agregar headers.')) {
+            return $sinPermiso;
+        }
+
         $color = ['nullable', 'string', 'regex:/^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$/'];
 
         $validator = Validator::make($request->all(), [
@@ -189,6 +200,10 @@ class HeaderController extends Controller
     // escribe ni audita.
     public function editar(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para modificar headers.')) {
+            return $sinPermiso;
+        }
+
         $color = ['nullable', 'string', 'regex:/^#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$/'];
 
         $validator = Validator::make($request->all(), [
@@ -231,6 +246,10 @@ class HeaderController extends Controller
     // enlaces van como listas (ver header_partes_edit.sql). Las reglas de cada parte viven en su función.
     public function editarParte(Request $request, int $id, string $parte)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para modificar headers.')) {
+            return $sinPermiso;
+        }
+
         if (!array_key_exists($parte, self::FUNCIONES_PARTE)) {
             return response()->json(RespuestaApi::returnResultado('error', 'La parte del header no existe.', null));
         }
@@ -279,6 +298,10 @@ class HeaderController extends Controller
     // Orden de las partes dentro de una franja -> ecommerce.fn_header_edit_orden. orden = lista de partes (hbl_tipo).
     public function ordenarPartes(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para modificar headers.')) {
+            return $sinPermiso;
+        }
+
         $validator = Validator::make($request->all(), [
             'hbl_franja' => 'required|string|in:superior,media,inferior',
             'orden' => 'required|array|min:1',
@@ -306,6 +329,10 @@ class HeaderController extends Controller
     // renombrado a .webp no pasa) y hasta 2 MB. Devuelve la dirección para ponerla en hbl_imagen; se publica al guardar.
     public function subirImagen(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para subir imágenes.')) {
+            return $sinPermiso;
+        }
+
         $validator = Validator::make($request->all(), [
             'imagen' => 'required|file|mimetypes:image/webp|max:2048',
         ], [
@@ -350,6 +377,10 @@ class HeaderController extends Controller
     // la tienda muestra ahora).
     public function listar(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['ejecutar'], 'Su perfil no tiene permiso para ver los headers.')) {
+            return $sinPermiso;
+        }
+
         try {
             $pagina = max((int) $request->query('pagina', 1), 1);
             $tamanio = min(max((int) $request->query('tamanio', 10), 1), 100);
@@ -374,6 +405,10 @@ class HeaderController extends Controller
     // A la papelera -> ecommerce.fn_header_eliminar. El predeterminado no se elimina.
     public function eliminar(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['delete'], 'Su perfil no tiene permiso para eliminar headers.')) {
+            return $sinPermiso;
+        }
+
         try {
             $resultado = DB::selectOne('SELECT ecommerce.fn_header_eliminar(?::jsonb) AS hea_id', [json_encode(['hea_id' => $id, 'auditoria' => $this->contextoAuditoriaForense($request)])]);
             HeaderTiendaController::limpiarCache();
@@ -387,6 +422,10 @@ class HeaderController extends Controller
     // Vuelve de la papelera, inactivo -> ecommerce.fn_header_restaurar.
     public function restaurar(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para restaurar headers.')) {
+            return $sinPermiso;
+        }
+
         try {
             $resultado = DB::selectOne('SELECT ecommerce.fn_header_restaurar(?::jsonb) AS hea_id', [json_encode(['hea_id' => $id, 'auditoria' => $this->contextoAuditoriaForense($request)])]);
             HeaderTiendaController::limpiarCache();
@@ -400,6 +439,10 @@ class HeaderController extends Controller
     // Headers en la papelera -> ecommerce.fn_header_papelera_paginacion.
     public function papelera(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['ejecutar'], 'Su perfil no tiene permiso para ver los headers.')) {
+            return $sinPermiso;
+        }
+
         try {
             $pagina = max((int) $request->query('pagina', 1), 1);
             $tamanio = min(max((int) $request->query('tamanio', 20), 1), 100);
@@ -422,6 +465,10 @@ class HeaderController extends Controller
     // y su historial paginado de auditoria.logs_cambios, con la foto completa antes y después de cada cambio.
     public function auditoria(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['audit'], 'Su perfil no tiene permiso para ver la auditoría.')) {
+            return $sinPermiso;
+        }
+
         try {
             $heaId = (int) $request->query('hea_id', 0);
             $pagina = max((int) $request->query('pagina', 1), 1);
@@ -450,6 +497,10 @@ class HeaderController extends Controller
     // Un header completo con sus 9 partes, textos y links (grilla de la derecha) -> ecommerce.fn_header_buscar.
     public function buscar(int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['ejecutar'], 'Su perfil no tiene permiso para ver los headers.')) {
+            return $sinPermiso;
+        }
+
         try {
             $resultado = DB::selectOne('SELECT ecommerce.fn_header_buscar(?) AS header', [$id]);
 
@@ -478,5 +529,17 @@ class HeaderController extends Controller
             'user_agent' => $request->userAgent(),
             'request_id' => (string) Str::uuid(),
         ];
+    }
+
+    // 27-dic: null = el perfil tiene alguno de los permisos del menú HEADERS; si no, la respuesta de error.
+    private function sinPermiso(array $acciones, string $mensaje)
+    {
+        foreach ($acciones as $accion) {
+            if ($this->tienePermiso(self::MENU, $accion)) {
+                return null;
+            }
+        }
+
+        return response()->json(RespuestaApi::returnResultado('error', $mensaje, null));
     }
 }

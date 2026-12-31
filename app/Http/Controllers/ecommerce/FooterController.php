@@ -5,6 +5,7 @@ namespace App\Http\Controllers\ecommerce;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\paginaWeb\FooterTiendaController;
 use App\Http\Resources\RespuestaApi;
+use App\Http\Traits\PermisoMenuTrait;
 use App\Servicios\PaginaWeb\ArchivosPaginaWeb;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -19,6 +20,12 @@ use Illuminate\Support\Str;
 // Las reglas viven en las funciones ecommerce.fn_footer_* (database/sql/footers.sql). Mismo patrón que HeaderController.
 class FooterController extends Controller
 {
+    use PermisoMenuTrait;
+
+    // 27-dic: el back vuelve a revisar el permiso del perfil en el menú FOOTERS antes de cada acción (crm.access), aunque
+    // el botón ya esté bloqueado en pantalla (como Páginas). La tienda usa paginaWeb/FooterTiendaController.
+    private const MENU = 'FOOTERS';
+
     public function __construct()
     {
         // Lo público (el footer de la tienda y sus imágenes) está en paginaWeb/FooterTiendaController.
@@ -136,6 +143,10 @@ class FooterController extends Controller
     // Lista de footers (grilla de la izquierda) -> fn_footer_listar_paginacion, con estado y en_tienda.
     public function listar(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['ejecutar'], 'Su perfil no tiene permiso para ver los footers.')) {
+            return $sinPermiso;
+        }
+
         try {
             $pagina = max((int) $request->query('pagina', 1), 1);
             $tamanio = min(max((int) $request->query('tamanio', 10), 1), 100);
@@ -157,6 +168,10 @@ class FooterController extends Controller
     // Un footer completo con sus columnas, elementos e íconos -> fn_footer_buscar (imágenes con el dominio).
     public function buscar(int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['ejecutar'], 'Su perfil no tiene permiso para ver los footers.')) {
+            return $sinPermiso;
+        }
+
         try {
             $fila = DB::selectOne('SELECT ecommerce.fn_footer_buscar(?) AS footer', [$id]);
 
@@ -174,6 +189,10 @@ class FooterController extends Controller
     // Crea un footer -> fn_footer_add. foo_copiar_de (opcional): copia las columnas y elementos de ese footer.
     public function crear(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['create'], 'Su perfil no tiene permiso para agregar footers.')) {
+            return $sinPermiso;
+        }
+
         $validator = Validator::make($request->all(), $this->reglasFooter(false) + [
             'foo_copiar_de' => 'nullable|integer',
         ]);
@@ -197,6 +216,10 @@ class FooterController extends Controller
     // Datos generales, colores y franja de derechos -> fn_footer_edit. Solo se envían los campos que cambian.
     public function editar(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para modificar footers.')) {
+            return $sinPermiso;
+        }
+
         $validator = Validator::make($request->all(), $this->reglasFooter(true));
 
         if ($validator->fails()) {
@@ -221,6 +244,10 @@ class FooterController extends Controller
     // Crear (sin fco_id) o editar (con fco_id) una columna -> fn_footer_columna_guardar.
     public function guardarColumna(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para modificar footers.')) {
+            return $sinPermiso;
+        }
+
         $validator = Validator::make($request->all(), [
             'fco_id' => 'nullable|integer',
             'fco_titulo' => 'nullable|string|max:60',
@@ -250,6 +277,10 @@ class FooterController extends Controller
     // Quita una columna con sus elementos -> fn_footer_columna_eliminar.
     public function eliminarColumna(Request $request, int $id, int $fco)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para modificar footers.')) {
+            return $sinPermiso;
+        }
+
         return $this->ejecutar('ecommerce.fn_footer_columna_eliminar', ['foo_id' => $id, 'fco_id' => $fco], $request,
             'Columna quitada', 'Error al quitar la columna');
     }
@@ -257,6 +288,10 @@ class FooterController extends Controller
     // Orden de las columnas -> fn_footer_columnas_ordenar. ids = todas las columnas, en el nuevo orden.
     public function ordenarColumnas(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para modificar footers.')) {
+            return $sinPermiso;
+        }
+
         $validator = Validator::make($request->all(), [
             'ids' => 'required|array|min:1|max:5',
             'ids.*' => 'required|integer',
@@ -275,6 +310,10 @@ class FooterController extends Controller
     // Crear (sin fel_id) o editar (con fel_id) un elemento con sus íconos -> fn_footer_elemento_guardar.
     public function guardarElemento(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para modificar footers.')) {
+            return $sinPermiso;
+        }
+
         $validator = Validator::make($request->all(), [
             'fel_id' => 'nullable|integer',
             'fco_id' => 'nullable|integer',
@@ -326,6 +365,10 @@ class FooterController extends Controller
     // Quita un elemento con sus sub-enlaces -> fn_footer_elemento_eliminar.
     public function eliminarElemento(Request $request, int $id, int $fel)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para modificar footers.')) {
+            return $sinPermiso;
+        }
+
         return $this->ejecutar('ecommerce.fn_footer_elemento_eliminar', ['foo_id' => $id, 'fel_id' => $fel], $request,
             'Elemento quitado', 'Error al quitar el elemento');
     }
@@ -333,6 +376,10 @@ class FooterController extends Controller
     // Ordenar y mover elementos -> fn_footer_elementos_ordenar. { fco_id (null = derechos), fel_padre_id, ids }.
     public function ordenarElementos(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para modificar footers.')) {
+            return $sinPermiso;
+        }
+
         $validator = Validator::make($request->all(), [
             'fco_id' => 'nullable|integer',
             'fel_padre_id' => 'nullable|integer',
@@ -354,6 +401,10 @@ class FooterController extends Controller
     // hasta 2 MB. Devuelve la dirección para el elemento o el ícono; se publica al guardarlo.
     public function subirImagen(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit', 'create'], 'Su perfil no tiene permiso para subir imágenes.')) {
+            return $sinPermiso;
+        }
+
         $validator = Validator::make($request->all(), [
             'imagen' => 'required|file|mimetypes:image/webp,image/jpeg,image/png|max:2048',
         ], [
@@ -384,6 +435,10 @@ class FooterController extends Controller
     // A la papelera -> fn_footer_eliminar. El predeterminado no se elimina.
     public function eliminar(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['delete'], 'Su perfil no tiene permiso para eliminar footers.')) {
+            return $sinPermiso;
+        }
+
         return $this->ejecutar('ecommerce.fn_footer_eliminar', ['foo_id' => $id], $request,
             'Footer enviado a la papelera', 'Error al eliminar el footer');
     }
@@ -391,6 +446,10 @@ class FooterController extends Controller
     // Vuelve de la papelera, inactivo -> fn_footer_restaurar.
     public function restaurar(Request $request, int $id)
     {
+        if ($sinPermiso = $this->sinPermiso(['edit'], 'Su perfil no tiene permiso para restaurar footers.')) {
+            return $sinPermiso;
+        }
+
         return $this->ejecutar('ecommerce.fn_footer_restaurar', ['foo_id' => $id], $request,
             'Footer restaurado (queda inactivo)', 'Error al restaurar el footer');
     }
@@ -398,6 +457,10 @@ class FooterController extends Controller
     // Footers en la papelera -> fn_footer_papelera_paginacion.
     public function papelera(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['ejecutar'], 'Su perfil no tiene permiso para ver los footers.')) {
+            return $sinPermiso;
+        }
+
         try {
             $pagina = max((int) $request->query('pagina', 1), 1);
             $tamanio = min(max((int) $request->query('tamanio', 20), 1), 100);
@@ -419,6 +482,10 @@ class FooterController extends Controller
     // Auditoría de UN footer (también de los de la papelera): resumen e historial paginado con la foto completa.
     public function auditoria(Request $request)
     {
+        if ($sinPermiso = $this->sinPermiso(['audit'], 'Su perfil no tiene permiso para ver la auditoría.')) {
+            return $sinPermiso;
+        }
+
         try {
             $fooId = (int) $request->query('foo_id', 0);
             $pagina = max((int) $request->query('pagina', 1), 1);
@@ -548,5 +615,17 @@ class FooterController extends Controller
         }
 
         return response()->json(RespuestaApi::returnResultado('error', $mensajeGenerico, $e->getMessage()));
+    }
+
+    // 27-dic: null = el perfil tiene alguno de los permisos del menú FOOTERS; si no, la respuesta de error.
+    private function sinPermiso(array $acciones, string $mensaje)
+    {
+        foreach ($acciones as $accion) {
+            if ($this->tienePermiso(self::MENU, $accion)) {
+                return null;
+            }
+        }
+
+        return response()->json(RespuestaApi::returnResultado('error', $mensaje, null));
     }
 }
